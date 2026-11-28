@@ -348,7 +348,7 @@ Resources:
           Projection:
             ProjectionType: ALL
       TimeToLiveSpecification:
-        AttributeName: ttlAt
+        AttributeName: expiresAt
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
