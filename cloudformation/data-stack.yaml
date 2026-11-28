@@ -171,6 +171,10 @@ Resources:
           AttributeType: S
         - AttributeName: startUtc
           AttributeType: S
+        - AttributeName: heldBucket
+          AttributeType: S
+        - AttributeName: holdExpiresAt
+          AttributeType: N
       KeySchema:
         - AttributeName: slotId
           KeyType: HASH
@@ -180,6 +184,14 @@ Resources:
             - AttributeName: doctorId
               KeyType: HASH
             - AttributeName: startUtc
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: gsi-held-expiry
+          KeySchema:
+            - AttributeName: heldBucket
+              KeyType: HASH
+            - AttributeName: holdExpiresAt
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
@@ -265,6 +277,30 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
+  # DynamoDB: atomic per-patient active waitlist counters (maximum five).
+  WaitlistCountersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub medislot-${Environment}-waitlist-counters
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: patientId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: patientId
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
   # DynamoDB: temporary hold offers. The application should set activeBucket
   # only for ACTIVE offers and remove it when an offer is no longer active.
   HoldOffersTable:
@@ -312,7 +348,7 @@ Resources:
           Projection:
             ProjectionType: ALL
       TimeToLiveSpecification:
-        AttributeName: expiresAt
+        AttributeName: ttlAt
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -547,6 +583,11 @@ Outputs:
     Value: !Ref WaitlistTable
     Export:
       Name: !Sub medislot-${Environment}-WaitlistTableName
+
+  WaitlistCountersTableName:
+    Value: !Ref WaitlistCountersTable
+    Export:
+      Name: !Sub medislot-${Environment}-WaitlistCountersTableName
 
   HoldOffersTableName:
     Value: !Ref HoldOffersTable

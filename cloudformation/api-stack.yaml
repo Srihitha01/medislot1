@@ -45,13 +45,15 @@ Globals:
         SLOTS_TABLE: !Sub medislot-${Environment}-slots
         IDEMPOTENCY_TABLE: !Sub medislot-${Environment}-idempotency
         WAITLIST_TABLE: !Sub medislot-${Environment}-waitlist
+        WAITLIST_COUNTERS_TABLE: !Sub medislot-${Environment}-waitlist-counters
         HOLD_OFFERS_TABLE: !Sub medislot-${Environment}-hold-offers
         AUTH_TOKENS_TABLE: !Sub medislot-${Environment}-auth-tokens
         DOCTOR_PHOTOS_BUCKET:
           Fn::ImportValue: !Sub medislot-${Environment}-DoctorPhotosBucketName
         SLOT_MATERIALIZER_FUNCTION: !Sub medislot-${Environment}-slot-materializer
         DISPATCH_LOG_TABLE: !Sub medislot-${Environment}-dispatch-log
-        EVENT_BUS_NAME: default
+        EVENT_BUS_NAME: !Sub medislot-${Environment}-events
+        RESCHEDULE_STATE_MACHINE_ARN: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule-saga
         REFUND_POLICY_PARAMETER: !Sub /medislot/${Environment}/refund/policy
         BOOKING_MAX_ATTEMPTS: "5"
         SNS_TOPIC_ARN: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-patient-notifications

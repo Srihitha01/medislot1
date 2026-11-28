@@ -1,0 +1,677 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: MediSlot Milestone 6 reschedule saga, waitlist promotion, durable events and scheduled jobs.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, test, prod]
+  WorkflowCodeBucket:
+    Type: String
+    Description: S3 bucket containing the packaged src/workflows Lambda artifact.
+  WorkflowCodeKey:
+    Type: String
+    Description: S3 key of the packaged src/workflows Lambda artifact.
+  PatientNotificationsTopicArn:
+    Type: String
+    Description: Patient SNS topic ARN exported by the API stack.
+  SlotsTableName:
+    Type: String
+    Default: ''
+  IdempotencyTableName:
+    Type: String
+    Default: ''
+  WaitlistTableName:
+    Type: String
+    Default: ''
+  WaitlistCountersTableName:
+    Type: String
+    Default: ''
+  HoldOffersTableName:
+    Type: String
+    Default: ''
+  DispatchLogTableName:
+    Type: String
+    Default: ''
+  HoldDurationSeconds:
+    Type: Number
+    Default: 900
+    MinValue: 60
+    MaxValue: 3600
+  NoShowGraceMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 0
+    MaxValue: 240
+
+Resources:
+  MediSlotEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub medislot-${Environment}-events
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WorkflowLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub medislot-${Environment}-workflow-lambda-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: WorkflowDataAndMessaging
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameter]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/db/host
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/db/port
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/db/app-password
+              - Effect: Allow
+                Action: [kms:Decrypt]
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub ssm.${AWS::Region}.${AWS::URLSuffix}
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan, dynamodb:TransactWriteItems]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}/index/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${IdempotencyTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${WaitlistTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${WaitlistTableName}/index/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${WaitlistCountersTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HoldOffersTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HoldOffersTableName}/index/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DispatchLogTableName}
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Resource:
+                  - !GetAtt NotificationQueue.Arn
+                  - !GetAtt WaitlistQueue.Arn
+              - Effect: Allow
+                Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
+                Resource: !Ref PatientNotificationsTopicArn
+              - Effect: Allow
+                Action: [sns:SetSubscriptionAttributes]
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-patient-notifications:*
+              - Effect: Allow
+                Action: [events:PutEvents]
+                Resource: !GetAtt MediSlotEventBus.Arn
+              - Effect: Allow
+                Action: [cloudwatch:PutMetricData]
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: MediSlot/Workflow
+              - Effect: Allow
+                Action: [kms:Decrypt, kms:Encrypt, kms:GenerateDataKey, kms:DescribeKey, kms:ReEncrypt*]
+                Resource:
+                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
+
+  WorkflowFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-workflow-dispatch
+      Runtime: python3.12
+      Handler: handlers.dispatch_outbox
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 120
+      MemorySize: 256
+      Code:
+        S3Bucket: !Ref WorkflowCodeBucket
+        S3Key: !Ref WorkflowCodeKey
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment:
+        Variables: &WorkflowEnvironment
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
+  ClaimTargetFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-claim-reschedule-target
+      Runtime: python3.12
+      Handler: handlers.claim_target
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  UpdateAppointmentFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-update-rescheduled-appointment
+      Runtime: python3.12
+      Handler: handlers.update_appointment
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  ConfirmTargetFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-confirm-reschedule-target
+      Runtime: python3.12
+      Handler: handlers.confirm_target_claim
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  ReleaseOriginalFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-release-reschedule-original
+      Runtime: python3.12
+      Handler: handlers.release_original
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+
+  RestoreOriginalFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-restore-reschedule-original
+      Runtime: python3.12
+      Handler: handlers.restore_original
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  RevertAppointmentFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-revert-rescheduled-appointment
+      Runtime: python3.12
+      Handler: handlers.revert_appointment
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  CompensateTargetFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-compensate-reschedule-target
+      Runtime: python3.12
+      Handler: handlers.compensate_target
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  FinalizeRescheduleFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-finalize-reschedule
+      Runtime: python3.12
+      Handler: handlers.finalize_reschedule
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  NotificationQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub medislot-${Environment}-notification-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  NotificationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub medislot-${Environment}-notification-queue
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NotificationQueueDLQ.Arn
+        maxReceiveCount: 5
+
+  WaitlistQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub medislot-${Environment}-waitlist-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  WaitlistQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub medislot-${Environment}-waitlist-queue
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt WaitlistQueueDLQ.Arn
+        maxReceiveCount: 5
+
+  NotificationConsumerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-notification-consumer
+      Runtime: python3.12
+      Handler: handlers.dispatch_notification
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  WaitlistConsumerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      FunctionName: !Sub medislot-${Environment}-waitlist-consumer
+      Runtime: python3.12
+      Handler: handlers.waitlist_event_consumer
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  ExpireOffersFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      FunctionName: !Sub medislot-${Environment}-expire-waitlist-offers
+      Runtime: python3.12
+      Handler: handlers.expire_offers
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 120
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      Environment: {Variables: *WorkflowEnvironment}
+
+  ReminderDispatcherFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-reminder-dispatcher
+      Runtime: python3.12
+      Handler: handlers.reminder_dispatcher
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 120
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  NoShowSweeperFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-no-show-sweeper
+      Runtime: python3.12
+      Handler: handlers.no_show_sweeper
+      Role: !GetAtt WorkflowLambdaRole.Arn
+      Timeout: 120
+      MemorySize: 256
+      Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
+      Environment: {Variables: *WorkflowEnvironment}
+
+  NotificationEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt NotificationQueue.Arn
+      FunctionName: !GetAtt NotificationConsumerFunction.Arn
+      BatchSize: 10
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      Enabled: true
+
+  WaitlistEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt WaitlistQueue.Arn
+      FunctionName: !GetAtt WaitlistConsumerFunction.Arn
+      BatchSize: 10
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      Enabled: true
+
+  NotificationEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub medislot-${Environment}-notification-events
+      EventBusName: !Ref MediSlotEventBus
+      State: ENABLED
+      EventPattern:
+        source: [medislot.appointments]
+        detail-type: [AppointmentBooked, AppointmentRescheduled, AppointmentCancelled, WaitlistOfferIssued, WaitlistOfferExpired, WaitlistOfferAccepted, AppointmentReminder24H, AppointmentReminder2H]
+      Targets:
+        - Id: NotificationQueueTarget
+          Arn: !GetAtt NotificationQueue.Arn
+
+  WaitlistEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub medislot-${Environment}-waitlist-seat-freed
+      EventBusName: !Ref MediSlotEventBus
+      State: ENABLED
+      EventPattern:
+        source: [medislot.appointments]
+        detail-type: [SlotSeatFreed]
+      Targets:
+        - Id: WaitlistQueueTarget
+          Arn: !GetAtt WaitlistQueue.Arn
+
+  NotificationQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref NotificationQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sqs:SendMessage
+            Resource: !GetAtt NotificationQueue.Arn
+            Condition:
+              ArnEquals: {aws:SourceArn: !GetAtt NotificationEventsRule.Arn}
+
+  WaitlistQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref WaitlistQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sqs:SendMessage
+            Resource: !GetAtt WaitlistQueue.Arn
+            Condition:
+              ArnEquals: {aws:SourceArn: !GetAtt WaitlistEventsRule.Arn}
+
+  StepFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub medislot-${Environment}-reschedule-sfn-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: states.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeRescheduleTasks
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource:
+                  - !GetAtt ClaimTargetFunction.Arn
+                  - !GetAtt UpdateAppointmentFunction.Arn
+                  - !GetAtt ConfirmTargetFunction.Arn
+                  - !GetAtt ReleaseOriginalFunction.Arn
+                  - !GetAtt RestoreOriginalFunction.Arn
+                  - !GetAtt RevertAppointmentFunction.Arn
+                  - !GetAtt CompensateTargetFunction.Arn
+                  - !GetAtt FinalizeRescheduleFunction.Arn
+
+  RescheduleStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub medislot-${Environment}-reschedule-saga
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt StepFunctionsRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "MediSlot reschedule saga with RDS and DynamoDB compensation",
+          "StartAt": "ClaimTargetSeat",
+          "States": {
+            "ClaimTargetSeat": {
+              "Type": "Task",
+              "Resource": "${ClaimTargetFunction.Arn}",
+              "ResultPath": "$.claimResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "RevertAppointment"}],
+              "Next": "UpdateAppointment"
+            },
+            "UpdateAppointment": {
+              "Type": "Task",
+              "Resource": "${UpdateAppointmentFunction.Arn}",
+              "ResultPath": "$.appointmentUpdate",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "RevertAppointment"}],
+              "Next": "ConfirmTargetSeat"
+            },
+            "ConfirmTargetSeat": {
+              "Type": "Task",
+              "Resource": "${ConfirmTargetFunction.Arn}",
+              "ResultPath": "$.targetConfirmation",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "RevertAppointment"}],
+              "Next": "ReleaseOriginalSeat"
+            },
+            "ReleaseOriginalSeat": {
+              "Type": "Task",
+              "Resource": "${ReleaseOriginalFunction.Arn}",
+              "ResultPath": "$.releaseResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "RestoreOriginalSeat"}],
+              "Next": "FinalizeReschedule"
+            },
+            "RestoreOriginalSeat": {
+              "Type": "Task",
+              "Resource": "${RestoreOriginalFunction.Arn}",
+              "ResultPath": "$.restoreResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.compensationFailure", "Next": "ManualReconciliationRequired"}],
+              "Next": "RevertAppointment"
+            },
+            "RevertAppointment": {
+              "Type": "Task",
+              "Resource": "${RevertAppointmentFunction.Arn}",
+              "ResultPath": "$.revertResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.compensationFailure", "Next": "ManualReconciliationRequired"}],
+              "Next": "CompensateTarget"
+            },
+            "CompensateTarget": {
+              "Type": "Task",
+              "Resource": "${CompensateTargetFunction.Arn}",
+              "ResultPath": "$.compensationResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 1, "BackoffRate": 2.0, "MaxAttempts": 3}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.compensationFailure", "Next": "ManualReconciliationRequired"}],
+              "Next": "RescheduleRejected"
+            },
+            "FinalizeReschedule": {
+              "Type": "Task",
+              "Resource": "${FinalizeRescheduleFunction.Arn}",
+              "ResultPath": "$.finalResult",
+              "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+              "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.eventFailure", "Next": "RescheduleSucceededEventPending"}],
+              "Next": "RescheduleSucceeded"
+            },
+            "RescheduleSucceeded": {"Type": "Succeed"},
+            "RescheduleSucceededEventPending": {"Type": "Fail", "Error": "OUTBOX_WRITE_FAILED", "Cause": "Appointment moved; event outbox requires operational recovery."},
+            "RescheduleRejected": {"Type": "Fail", "Error": "RESCHEDULE_COMPENSATED", "Cause": "Reschedule failed; compensation path completed."},
+            "ManualReconciliationRequired": {"Type": "Fail", "Error": "RESCHEDULE_MANUAL_RECONCILIATION", "Cause": "Compensation failed; inspect execution history and reconcile the appointment and slot counters."}
+          }
+        }
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub medislot-${Environment}-scheduler-invoke-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeScheduledWorkflowJobs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource:
+                  - !GetAtt WorkflowFunction.Arn
+                  - !GetAtt ExpireOffersFunction.Arn
+                  - !GetAtt ReminderDispatcherFunction.Arn
+                  - !GetAtt NoShowSweeperFunction.Arn
+
+  OutboxDispatchSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-event-outbox-dispatch
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Target:
+        Arn: !GetAtt WorkflowFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{}'
+
+  HoldExpirySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-hold-expiry-sweeper
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Target:
+        Arn: !GetAtt ExpireOffersFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{}'
+
+  ReminderSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-appointment-reminders
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Target:
+        Arn: !GetAtt ReminderDispatcherFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{}'
+
+  NoShowSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-no-show-sweeper
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      ScheduleExpression: rate(15 minutes)
+      State: ENABLED
+      Target:
+        Arn: !GetAtt NoShowSweeperFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{}'
+
+Outputs:
+  EventBusName:
+    Value: !Ref MediSlotEventBus
+    Export:
+      Name: !Sub medislot-${Environment}-EventBusName
+  RescheduleStateMachineArn:
+    Value: !Ref RescheduleStateMachine
+    Export:
+      Name: !Sub medislot-${Environment}-RescheduleStateMachineArn
+  NotificationQueueArn:
+    Value: !GetAtt NotificationQueue.Arn
+  NotificationDLQArn:
+    Value: !GetAtt NotificationQueueDLQ.Arn
+  WaitlistQueueArn:
+    Value: !GetAtt WaitlistQueue.Arn
+  WaitlistDLQArn:
+    Value: !GetAtt WaitlistQueueDLQ.Arn

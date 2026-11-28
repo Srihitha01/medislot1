@@ -390,6 +390,45 @@ def _blackout_schema_indexes(cursor, database):
     return result
 
 
+def _migrate_appointment_reschedule_id(cursor, database):
+    """Add a deterministic reschedule execution marker without rewriting appointments."""
+    cursor.execute(
+        """SELECT COLUMN_NAME FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA=%s AND TABLE_NAME='appointments'""",
+        (database,),
+    )
+    columns = {str(row["COLUMN_NAME"] if isinstance(row, dict) else row[0]) for row in cursor.fetchall()}
+    if not columns:
+        raise RuntimeError("appointments table missing after schema creation")
+    if "reschedule_in_progress" not in columns:
+        cursor.execute("ALTER TABLE appointments ADD COLUMN reschedule_in_progress TINYINT(1) NOT NULL DEFAULT 0 AFTER reschedule_count")
+    if "reschedule_request_id" not in columns:
+        cursor.execute("ALTER TABLE appointments ADD COLUMN reschedule_request_id VARCHAR(64) NULL AFTER reschedule_in_progress")
+    if "last_reschedule_id" not in columns:
+        cursor.execute("ALTER TABLE appointments ADD COLUMN last_reschedule_id VARCHAR(64) NULL AFTER reschedule_request_id")
+
+
+def _migrate_notification_dispatch_key(cursor, database):
+    """Add a nullable unique key so in-app notification retries do not duplicate rows."""
+    cursor.execute(
+        """SELECT COLUMN_NAME FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA=%s AND TABLE_NAME='patient_notifications'""",
+        (database,),
+    )
+    columns = {str(row["COLUMN_NAME"] if isinstance(row, dict) else row[0]) for row in cursor.fetchall()}
+    if not columns:
+        raise RuntimeError("patient_notifications table missing after schema creation")
+    if "dispatch_key" not in columns:
+        cursor.execute("ALTER TABLE patient_notifications ADD COLUMN dispatch_key VARCHAR(255) NULL AFTER notification_type")
+    cursor.execute(
+        """SELECT INDEX_NAME FROM information_schema.STATISTICS
+           WHERE TABLE_SCHEMA=%s AND TABLE_NAME='patient_notifications' AND INDEX_NAME='uq_patient_notifications_dispatch_key'""",
+        (database,),
+    )
+    if not cursor.fetchall():
+        cursor.execute("ALTER TABLE patient_notifications ADD UNIQUE KEY uq_patient_notifications_dispatch_key (dispatch_key)")
+
+
 def _migrate_blackout_dates(cursor, database):
     """
     Safely upgrade an existing date-only blackout_dates table.
@@ -659,6 +698,8 @@ def _lambda_handler_impl(event, context):
                 _ensure_app_user(cursor, database)
 
                 _create_schema(cursor)
+                _migrate_appointment_reschedule_id(cursor, database)
+                _migrate_notification_dispatch_key(cursor, database)
                 _migrate_blackout_dates(cursor, database)
                 _remove_availability_exceptions(cursor, database)
 

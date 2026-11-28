@@ -137,6 +137,9 @@ CREATE TABLE IF NOT EXISTS appointments (
     status VARCHAR(32) NOT NULL DEFAULT 'booked',
     active_flag TINYINT NULL DEFAULT 1,
     reschedule_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    reschedule_in_progress TINYINT(1) NOT NULL DEFAULT 0,
+    reschedule_request_id VARCHAR(64) NULL,
+    last_reschedule_id VARCHAR(64) NULL,
     fee_amount DECIMAL(10,2) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -213,12 +216,31 @@ CREATE TABLE IF NOT EXISTS patient_notifications (
     patient_user_id BIGINT UNSIGNED NOT NULL,
     appointment_id BIGINT UNSIGNED NULL,
     notification_type VARCHAR(50) NOT NULL,
+    dispatch_key VARCHAR(255) NULL,
     title VARCHAR(180) NOT NULL,
     message TEXT NOT NULL,
     is_read TINYINT(1) NOT NULL DEFAULT 0,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (notification_id),
     KEY idx_patient_notifications_user_created (patient_user_id, created_at),
+    UNIQUE KEY uq_patient_notifications_dispatch_key (dispatch_key),
     CONSTRAINT fk_patient_notifications_user FOREIGN KEY (patient_user_id) REFERENCES patients(user_id),
     CONSTRAINT fk_patient_notifications_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(appointment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- Durable event outbox: domain events are persisted before EventBridge publication.
+CREATE TABLE IF NOT EXISTS event_outbox (
+    event_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    event_type VARCHAR(80) NOT NULL,
+    event_key VARCHAR(255) NOT NULL,
+    payload_json JSON NOT NULL,
+    status ENUM('PENDING','SENT','FAILED') NOT NULL DEFAULT 'PENDING',
+    attempts INT UNSIGNED NOT NULL DEFAULT 0,
+    last_error VARCHAR(1000) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    sent_at DATETIME(3) NULL,
+    PRIMARY KEY (event_id),
+    UNIQUE KEY uq_event_outbox_event_key (event_key),
+    KEY idx_event_outbox_status_created (status, created_at, event_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
