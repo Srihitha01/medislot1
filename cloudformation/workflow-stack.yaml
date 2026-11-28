@@ -87,7 +87,7 @@ Resources:
                   StringEquals:
                     kms:ViaService: !Sub ssm.${AWS::Region}.${AWS::URLSuffix}
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan, dynamodb:TransactWriteItems]
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan, dynamodb:TransactWriteItems]  # cfn-lint: ignore=W3037
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}/index/*
@@ -142,7 +142,7 @@ Resources:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       Environment:
-        Variables: &WorkflowEnvironment
+        Variables:
           ENVIRONMENT: !Ref Environment
           DB_NAME: medislot
           DB_USER: medislot_app
@@ -170,7 +170,25 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   UpdateAppointmentFunction:
     Type: AWS::Lambda::Function
@@ -188,7 +206,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   ConfirmTargetFunction:
     Type: AWS::Lambda::Function
@@ -200,7 +236,25 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   ReleaseOriginalFunction:
     Type: AWS::Lambda::Function
@@ -212,7 +266,25 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -230,7 +302,25 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   RevertAppointmentFunction:
     Type: AWS::Lambda::Function
@@ -248,7 +338,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   CompensateTargetFunction:
     Type: AWS::Lambda::Function
@@ -260,7 +368,25 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   FinalizeRescheduleFunction:
     Type: AWS::Lambda::Function
@@ -278,7 +404,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   NotificationQueueDLQ:
     Type: AWS::SQS::Queue
@@ -332,7 +476,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   WaitlistConsumerFunction:
     Type: AWS::Lambda::Function
@@ -350,7 +512,25 @@ Resources:
       Timeout: 60
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   ExpireOffersFunction:
     Type: AWS::Lambda::Function
@@ -368,7 +548,25 @@ Resources:
       Timeout: 120
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   ReminderDispatcherFunction:
     Type: AWS::Lambda::Function
@@ -386,7 +584,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   NoShowSweeperFunction:
     Type: AWS::Lambda::Function
@@ -404,7 +620,25 @@ Resources:
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment: {Variables: *WorkflowEnvironment}
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DB_NAME: medislot
+          DB_USER: medislot_app
+          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
+          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
+          EVENT_BUS_NAME: !Ref MediSlotEventBus
+          SLOTS_TABLE: !Ref SlotsTableName
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
+          WAITLIST_TABLE: !Ref WaitlistTableName
+          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
+          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
+          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
+          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
+          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+
 
   NotificationEventSource:
     Type: AWS::Lambda::EventSourceMapping

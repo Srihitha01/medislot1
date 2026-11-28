@@ -51,7 +51,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify AWS OIDC role repository variable
+      - name: Verify AWS OIDC role secret
         if: github.event_name != 'pull_request'
         env:
           AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
@@ -60,7 +60,7 @@ jobs:
           set -euo pipefail
 
           if [[ -z "${AWS_ROLE_ARN:-}" ]]; then
-            echo "::error::Create the GitHub Actions repository variable AWS_ROLE_ARN with the IAM deployment role ARN (it is an identifier, not a secret)."
+            echo "::error::Create the GitHub Actions repository secret AWS_ROLE_ARN with the IAM deployment role ARN."
             exit 1
           fi
 
@@ -317,7 +317,7 @@ jobs:
       - name: Configure AWS credentials using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           audience: sts.amazonaws.com
 
