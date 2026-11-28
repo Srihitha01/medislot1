@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import unquote
 from datetime import (
     date,
     datetime,
@@ -4059,7 +4060,16 @@ def _lambda_handler_impl(event, context):
         if method == "POST" and doctor_slot_cancel:
             if role != "doctor":
                 return _response(403, {"message": "Only doctors can cancel their own slots"})
-            return _cancel_doctor_slot(doctor_slot_cancel.group(1), user_id)
+
+            # API Gateway can pass a path component with URL-escaped characters.
+            # Slot IDs contain reserved characters such as '#', ':' and '+'.
+            # Decode the captured component once before using it as the DynamoDB key.
+            try:
+                slot_id = unquote(doctor_slot_cancel.group(1), errors="strict")
+            except (UnicodeDecodeError, ValueError):
+                return _response(400, {"message": "Invalid URL encoding in slotId"})
+
+            return _cancel_doctor_slot(slot_id, user_id)
 
         # Doctor refund ledger
         if path == "/doctors/me/refunds" and role == "doctor" and method == "GET":
