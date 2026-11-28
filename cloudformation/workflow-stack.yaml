@@ -128,6 +128,11 @@ Resources:
 
   LambdaDeadLetterQueue:
     Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
       QueueName: !Sub medislot-${Environment}-lambda-dlq
       MessageRetentionPeriod: 1209600
@@ -541,6 +546,11 @@ Resources:
 
   NotificationQueueDLQ:
     Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
       QueueName: !Sub medislot-${Environment}-notification-dlq
       MessageRetentionPeriod: 1209600
@@ -548,6 +558,11 @@ Resources:
 
   NotificationQueue:
     Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
       QueueName: !Sub medislot-${Environment}-notification-queue
       VisibilityTimeout: 360
@@ -559,6 +574,11 @@ Resources:
 
   WaitlistQueueDLQ:
     Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
       QueueName: !Sub medislot-${Environment}-waitlist-dlq
       MessageRetentionPeriod: 1209600
@@ -566,6 +586,11 @@ Resources:
 
   WaitlistQueue:
     Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
       QueueName: !Sub medislot-${Environment}-waitlist-queue
       VisibilityTimeout: 360
