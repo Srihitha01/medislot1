@@ -104,6 +104,9 @@ Resources:
                   - !GetAtt NotificationQueue.Arn
                   - !GetAtt WaitlistQueue.Arn
               - Effect: Allow
+                Action: [sqs:SendMessage]
+                Resource: !GetAtt LambdaDeadLetterQueue.Arn
+              - Effect: Allow
                 Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
                 Resource: !Ref PatientNotificationsTopicArn
               - Effect: Allow
@@ -123,13 +126,29 @@ Resources:
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
+  LambdaDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub medislot-${Environment}-lambda-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
   WorkflowFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-workflow-dispatch
       Runtime: python3.12
       Handler: handlers.dispatch_outbox
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 120
       MemorySize: 256
       Code:
@@ -162,14 +181,29 @@ Resources:
 
   ClaimTargetFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-claim-reschedule-target
       Runtime: python3.12
       Handler: handlers.claim_target
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment
@@ -192,11 +226,20 @@ Resources:
 
   UpdateAppointmentFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-update-rescheduled-appointment
       Runtime: python3.12
       Handler: handlers.update_appointment
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -228,14 +271,29 @@ Resources:
 
   ConfirmTargetFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-confirm-reschedule-target
       Runtime: python3.12
       Handler: handlers.confirm_target_claim
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment
@@ -258,11 +316,20 @@ Resources:
 
   ReleaseOriginalFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-release-reschedule-original
       Runtime: python3.12
       Handler: handlers.release_original
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -294,11 +361,20 @@ Resources:
 
   RestoreOriginalFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-restore-reschedule-original
       Runtime: python3.12
       Handler: handlers.restore_original
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -330,11 +406,20 @@ Resources:
 
   RevertAppointmentFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-revert-rescheduled-appointment
       Runtime: python3.12
       Handler: handlers.revert_appointment
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -366,14 +451,29 @@ Resources:
 
   CompensateTargetFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-compensate-reschedule-target
       Runtime: python3.12
       Handler: handlers.compensate_target
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment
@@ -396,11 +496,20 @@ Resources:
 
   FinalizeRescheduleFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-finalize-reschedule
       Runtime: python3.12
       Handler: handlers.finalize_reschedule
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -468,11 +577,20 @@ Resources:
 
   NotificationConsumerFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-notification-consumer
       Runtime: python3.12
       Handler: handlers.dispatch_notification
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 60
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -504,6 +622,13 @@ Resources:
 
   WaitlistConsumerFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       VpcConfig:
         SecurityGroupIds:
@@ -515,6 +640,8 @@ Resources:
       Runtime: python3.12
       Handler: handlers.waitlist_event_consumer
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 60
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -540,6 +667,13 @@ Resources:
 
   ExpireOffersFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       VpcConfig:
         SecurityGroupIds:
@@ -551,6 +685,8 @@ Resources:
       Runtime: python3.12
       Handler: handlers.expire_offers
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 120
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -576,11 +712,20 @@ Resources:
 
   ReminderDispatcherFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-reminder-dispatcher
       Runtime: python3.12
       Handler: handlers.reminder_dispatcher
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 120
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -612,11 +757,20 @@ Resources:
 
   NoShowSweeperFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
+          - id: CKV_AWS_115
+            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
       FunctionName: !Sub medislot-${Environment}-no-show-sweeper
       Runtime: python3.12
       Handler: handlers.no_show_sweeper
       Role: !GetAtt WorkflowLambdaRole.Arn
+      DeadLetterConfig:
+        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
       Timeout: 120
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
@@ -915,3 +1069,5 @@ Outputs:
     Value: !GetAtt WaitlistQueue.Arn
   WaitlistDLQArn:
     Value: !GetAtt WaitlistQueueDLQ.Arn
+  LambdaDLQArn:
+    Value: !GetAtt LambdaDeadLetterQueue.Arn
