@@ -17,22 +17,22 @@ Parameters:
     Description: Patient SNS topic ARN exported by the API stack.
   SlotsTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   IdempotencyTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   WaitlistTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   WaitlistCountersTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   HoldOffersTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   DispatchLogTableName:
     Type: String
-    Default: ''
+    MinLength: 3
   HoldDurationSeconds:
     Type: Number
     Default: 900
@@ -87,7 +87,7 @@ Resources:
                   StringEquals:
                     kms:ViaService: !Sub ssm.${AWS::Region}.${AWS::URLSuffix}
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan, dynamodb:TransactWriteItems] # cfn-lint: ignore=[W3037]
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem, dynamodb:Query, dynamodb:Scan]
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotsTableName}/index/*
@@ -108,7 +108,7 @@ Resources:
                 Resource: !Ref PatientNotificationsTopicArn
               - Effect: Allow
                 Action: [sns:SetSubscriptionAttributes]
-                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-patient-notifications:*
+                Resource: !Sub ${PatientNotificationsTopicArn}:*
               - Effect: Allow
                 Action: [events:PutEvents]
                 Resource: !GetAtt MediSlotEventBus.Arn
@@ -302,6 +302,12 @@ Resources:
       Timeout: 30
       MemorySize: 256
       Code: {S3Bucket: !Ref WorkflowCodeBucket, S3Key: !Ref WorkflowCodeKey}
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
+        SubnetIds:
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
+          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment
@@ -435,7 +441,7 @@ Resources:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub medislot-${Environment}-notification-queue
-      VisibilityTimeout: 180
+      VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
       SqsManagedSseEnabled: true
       RedrivePolicy:
@@ -453,7 +459,7 @@ Resources:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub medislot-${Environment}-waitlist-queue
-      VisibilityTimeout: 180
+      VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
       SqsManagedSseEnabled: true
       RedrivePolicy:
