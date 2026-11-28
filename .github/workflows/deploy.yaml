@@ -150,6 +150,8 @@ jobs:
         with:
           directory: cloudformation
           framework: cloudformation
+          quiet: true
+          output_format: cli
           soft_fail: false
 
   # ============================================================
