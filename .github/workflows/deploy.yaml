@@ -1270,6 +1270,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          # The workflow template is larger than the 51,200-byte inline limit of
+          # --template-body, so upload it to the artifact bucket and pass a URL.
+          TEMPLATE_KEY="medislot/cloudformation/workflows/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/workflow-stack.yaml"
+          aws s3 cp cloudformation/workflow-stack.yaml "s3://${ARTIFACT_BUCKET}/${TEMPLATE_KEY}" \
+            --region "$AWS_REGION" --content-type text/yaml --only-show-errors
+          TEMPLATE_URL="https://${ARTIFACT_BUCKET}.s3.${AWS_REGION}.amazonaws.com/${TEMPLATE_KEY}"
+
           STATUS=$(aws cloudformation describe-stacks --stack-name "$WORKFLOW_STACK" --region "$AWS_REGION" \
             --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
           case "$STATUS" in
@@ -1282,7 +1290,7 @@ jobs:
           aws cloudformation create-change-set \
             --stack-name "$WORKFLOW_STACK" --change-set-name "$CHANGE_SET" \
             --change-set-type "$CHANGE_TYPE" \
-            --template-body file://cloudformation/workflow-stack.yaml \
+            --template-url "$TEMPLATE_URL" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
               ParameterKey=WorkflowCodeBucket,ParameterValue="$ARTIFACT_BUCKET" \

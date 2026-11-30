@@ -43,29 +43,15 @@ Parameters:
     Default: 30
     MinValue: 0
     MaxValue: 240
-  CreateStepFunctionsVpcEndpoint:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
-    Description: >-
-      Create the Step Functions interface VPC endpoint that lets the VPC-attached API Lambda
-      call StartExecution. Set to 'false' if an endpoint for com.amazonaws.<region>.states with
-      private DNS already exists in the VPC (only one is allowed per VPC).
   ApiVpcId:
     Type: String
     Default: vpc-063033e16e5ba9274
-    Description: VPC that contains the API Lambda (medislot-dev-app-router).
   ApiLambdaSubnetIds:
     Type: CommaDelimitedList
     Default: subnet-0b7abb89a9ba17b05,subnet-0a0b129b0bdfac193
-    Description: Subnets the API Lambda runs in; the endpoint network interfaces are created here.
   ApiLambdaSecurityGroupId:
     Type: String
     Default: sg-0901630d31d2d99f2
-    Description: Security group of the API Lambda; it is allowed to reach the endpoint on 443.
-
-Conditions:
-  CreateStatesEndpoint: !Equals [!Ref CreateStepFunctionsVpcEndpoint, 'true']
 
 Resources:
   DoctorNotificationsTopic:
@@ -1113,48 +1099,27 @@ Resources:
         RoleArn: !GetAtt SchedulerRole.Arn
         Input: '{}'
 
-  # ------------------------------------------------------------------
-  # Network path from the VPC-attached API Lambda to Step Functions.
-  # Without this, StartExecution hangs until the Lambda times out.
-  # ------------------------------------------------------------------
-  StepFunctionsEndpointSecurityGroup:
+  StatesEndpointSecurityGroup:
     Type: AWS::EC2::SecurityGroup
-    Condition: CreateStatesEndpoint
     Properties:
-      GroupDescription: Allows the MediSlot API Lambda to reach the Step Functions interface endpoint
+      GroupDescription: HTTPS from the API Lambda to the Step Functions endpoint
       VpcId: !Ref ApiVpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
           SourceSecurityGroupId: !Ref ApiLambdaSecurityGroupId
-          Description: HTTPS from the API Lambda security group
-      Tags:
-        - Key: Name
-          Value: !Sub medislot-${Environment}-states-endpoint-sg
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
+          Description: API Lambda
 
-  StepFunctionsVpcEndpoint:
+  StatesVpcEndpoint:
     Type: AWS::EC2::VPCEndpoint
-    Condition: CreateStatesEndpoint
     Properties:
       VpcEndpointType: Interface
       ServiceName: !Sub com.amazonaws.${AWS::Region}.states
       VpcId: !Ref ApiVpcId
       SubnetIds: !Ref ApiLambdaSubnetIds
-      SecurityGroupIds:
-        - !Ref StepFunctionsEndpointSecurityGroup
+      SecurityGroupIds: [!Ref StatesEndpointSecurityGroup]
       PrivateDnsEnabled: true
-      Tags:
-        - Key: Name
-          Value: !Sub medislot-${Environment}-states-endpoint
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
 
 Outputs:
   EventBusName:
@@ -1175,6 +1140,3 @@ Outputs:
     Value: !GetAtt WaitlistQueueDLQ.Arn
   LambdaDLQArn:
     Value: !GetAtt LambdaDeadLetterQueue.Arn
-  StepFunctionsVpcEndpointId:
-    Condition: CreateStatesEndpoint
-    Value: !Ref StepFunctionsVpcEndpoint
