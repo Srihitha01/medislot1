@@ -1,5 +1,5 @@
-AWSTemplateFormatVersion: "2010-09-09"
-Description: "MediSlot network foundation with private SSM access and shared AWS service connectivity.""
+﻿AWSTemplateFormatVersion: "2010-09-09"
+Description: MediSlot network foundation with shared AWS service connectivity
 
 Parameters:
   Environment:
