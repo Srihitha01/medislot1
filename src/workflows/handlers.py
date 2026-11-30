@@ -677,6 +677,46 @@ def _mark_dispatch(dispatch_key: str, status: str):
         )
 
 
+def _ensure_patient_email_subscription(sns, topic: str, email: str, patient_id: int) -> None:
+    """Ensure one patient email subscription with a per-patient SNS filter.
+
+    SNS email subscriptions require recipient confirmation. A pending
+    subscription is treated as already created to avoid repeated confirmation
+    emails on every notification.
+    """
+    endpoint = email.strip().lower()
+    token = None
+    while True:
+        request = {"TopicArn": topic}
+        if token:
+            request["NextToken"] = token
+        page = sns.list_subscriptions_by_topic(**request)
+        for item in page.get("Subscriptions", []):
+            if (
+                item.get("Protocol") == "email"
+                and str(item.get("Endpoint", "")).strip().lower() == endpoint
+            ):
+                return
+        token = page.get("NextToken")
+        if not token:
+            break
+
+    sns.subscribe(
+        TopicArn=topic,
+        Protocol="email",
+        Endpoint=endpoint,
+        Attributes={
+            "FilterPolicy": json.dumps({"patientId": [str(int(patient_id))]}),
+            "FilterPolicyScope": "MessageAttributes",
+        },
+        ReturnSubscriptionArn=True,
+    )
+    LOG.info(
+        "PATIENT_EMAIL_CONFIRMATION_REQUIRED patientId=%s endpoint=%s",
+        patient_id, endpoint,
+    )
+
+
 def _ensure_doctor_email_subscription(sns, topic: str, email: str) -> None:
     """Create one doctor email subscription if absent; SNS confirmation is required."""
     endpoint = email.strip().lower()
@@ -726,8 +766,9 @@ def _dispatch_recipient(event_type: str, detail: dict, recipient_type: str, user
             finally:
                 conn.close()
             topic = os.environ["PATIENT_NOTIFICATIONS_TOPIC_ARN"]
-            # Patient subscriptions and their patientId filter policies are created by
-            # the registration flow. Never mutate subscription attributes per event.
+            # Ensure the patient subscription here: the registration flow does not
+            # currently create it. SNS email delivery starts after recipient confirmation.
+            _ensure_patient_email_subscription(sns, topic, email, int(user_id))
             sns.publish(
                 TopicArn=topic, Subject=title[:100],
                 Message=f"{title}\n\n{message}\n\nMediSlot",
@@ -758,9 +799,9 @@ def _dispatch_one(event: dict):
         _error("INVALID_NOTIFICATION_EVENT", "event type is required")
 
     notification_copy = {
-        "AppointmentBooked": ("Appointment booked", "A patient has booked an appointment with you."),
-        "AppointmentRescheduled": ("Appointment rescheduled", "An appointment has been rescheduled."),
-        "AppointmentCancelled": ("Appointment cancelled", "An appointment has been cancelled."),
+        "AppointmentBooked": ("Appointment booked", "Your MediSlot appointment is confirmed."),
+        "AppointmentRescheduled": ("Appointment rescheduled", "Your MediSlot appointment has been moved to the new selected slot."),
+        "AppointmentCancelled": ("Appointment cancelled", "Your MediSlot appointment has been cancelled. Check your appointment history for refund details."),
         "ConsultationCompleted": ("Consultation completed", "Your consultation has been marked as completed."),
         "WaitlistOfferIssued": ("A waitlist seat is available", "A seat has opened for you. Open MediSlot to accept the offer before it expires."),
         "WaitlistOfferExpired": ("Waitlist offer expired", "Your waitlist offer has expired. You can join the waitlist again if you still need this slot."),

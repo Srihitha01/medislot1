@@ -119,7 +119,7 @@ Resources:
                 Action: [sqs:SendMessage]
                 Resource: !GetAtt LambdaDeadLetterQueue.Arn
               - Effect: Allow
-                Action: [sns:Publish]
+                Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
                 Resource: !Ref PatientNotificationsTopicArn
               - Effect: Allow
                 Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]

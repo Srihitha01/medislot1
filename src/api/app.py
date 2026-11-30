@@ -2874,17 +2874,8 @@ def _book_appointment(event, user_id, role):
         conn.commit()
         committed = True
         _finish_slot_reservation(slots, slot_id, now)
-        details = _appointment_details_text(appointment_id)
-        booking_message = (
-            f"Your appointment #{appointment_id} is confirmed.\n\n"
-            + (f"{details}\n" if details else "")
-            + f"Consultation fee: ₹{consultation['fee_amount']}\n\n"
-            "No payment has been collected online. Please pay at the clinic."
-        )
-        _notify_patient(
-            patient_id, appointment_id, "APPOINTMENT_BOOKED",
-            "Appointment booked", booking_message, patient_email,
-        )
+        # Centralized EventBridge -> SQS -> notification Lambda -> SNS owns
+        # the patient inbox record and email delivery. Avoid duplicate direct sends.
         _publish_medislot_event("AppointmentBooked", {
             "appointmentId": appointment_id,
             "patientId": int(patient_id),
@@ -3230,12 +3221,8 @@ def _cancel_doctor_slot(slot_id, doctor_id):
                 "refundTier": "DOCTOR_FULL", "cancelledBy": "DOCTOR",
             })
             _put_cancellation_tier_metric("DOCTOR_FULL")
-            message = (
-                f"Your appointment #{aid} was cancelled by the doctor. "
-                f"A full refund of ₹{fee} has been recorded. No online payment was taken, "
-                "so this is a ledger record, not a payment transfer."
-            )
-            _notify_patient(pid, aid, "APPOINTMENT_CANCELLED", "Appointment cancelled by doctor", message, item["email"])
+            # AppointmentCancelled is handled by the centralized notification
+            # consumer; do not send a second direct SNS/in-app notification.
         return _response(200, {
             "message": "Doctor slot cancelled; all affected appointments received full refund ledger entries",
             "slotId": slot_id, "cancelledAppointments": len(cancelled), "refundPercent": 100,
@@ -3627,17 +3614,14 @@ def _cancel_patient_appointment(appointment_id, patient_id):
         if not released:
             # The slot list reconciles against RDS and repairs this on the next read.
             logger.error("SLOT_SEAT_RELEASE_GAVE_UP appointmentId=%s slotId=%s", appointment_id, slot_id)
-        details = _appointment_details_text(appointment_id)
-        msg = (
-            f"Your appointment #{appointment_id} has been cancelled.\n\n"
-            + (f"{details}\n" if details else "")
-            + f"Consultation fee: ₹{fee}\n"
-            f"Refund: {percent}% (₹{refund})\n\n"
-            "No online payment was taken, so no money was transferred. "
-            "Any refund will be handled by the clinic."
-        )
-        _notify_patient(patient_id, appointment_id, "APPOINTMENT_CANCELLED", "Appointment cancelled", msg, patient_email)
-        _publish_medislot_event("AppointmentCancelled", {"appointmentId": int(appointment_id), "patientId": int(patient_id), "slotId": slot_id, "refundPercent": percent, "refundAmount": str(refund), "refundTier": tier, "cancelledBy": "PATIENT"})
+        # The centralized EventBridge notification consumer persists the inbox
+        # entry and sends the SNS email after the durable cancellation commit.
+        _publish_medislot_event("AppointmentCancelled", {
+            "appointmentId": int(appointment_id), "patientId": int(patient_id),
+            "doctorId": int(row["doctor_user_id"]), "slotId": slot_id,
+            "refundPercent": percent, "refundAmount": str(refund),
+            "refundTier": tier, "cancelledBy": "PATIENT",
+        })
         if released:
             _publish_medislot_event("SlotSeatFreed", {"slotId": slot_id, "appointmentId": int(appointment_id), "patientId": int(patient_id), "availableSeatsIncremented": 1})
         _put_cancellation_tier_metric(tier)
@@ -3681,6 +3665,10 @@ def _patient_appointments(user_id, event):
     sql = """
         SELECT
             a.appointment_id AS appointmentId,
+            a.doctor_user_id AS doctorId,
+            a.slot_id AS slotId,
+            a.consultation_type_id AS consultationTypeId,
+            a.reschedule_count AS rescheduleCount,
             a.slot_start_utc AS slotStartUtc,
             a.slot_end_utc AS slotEndUtc,
             a.status AS status,
