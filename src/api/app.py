@@ -28,7 +28,12 @@ from zoneinfo import ZoneInfo
 import boto3
 import pymysql
 from boto3.dynamodb.conditions import Attr, Key
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+)
 from botocore.config import Config
 
 try:
@@ -3713,6 +3718,40 @@ def _patient_appointments(user_id, event):
         conn.close()
 
 
+def _stepfunctions_client():
+    """Step Functions client that fails fast instead of hanging until the Lambda times out."""
+    return _aws_client(
+        "stepfunctions",
+        config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 1}),
+    )
+
+
+def _release_reschedule_lock(appointment_id, user_id, reschedule_id, original_slot_id):
+    """Best-effort release of the short-lived RDS reschedule lock owned by reschedule_id."""
+    conn = _db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE appointments
+                SET reschedule_in_progress = 0,
+                    reschedule_request_id = NULL,
+                    updated_at = CURRENT_TIMESTAMP(3)
+                WHERE appointment_id = %s
+                  AND patient_user_id = %s
+                  AND reschedule_request_id = %s
+                  AND slot_id = %s
+                """,
+                (int(appointment_id), int(user_id), reschedule_id, original_slot_id),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.exception("RESCHEDULE_LOCK_RELEASE_FAILED appointmentId=%s", appointment_id)
+    finally:
+        conn.close()
+
+
 def _reschedule_appointment(appointment_id, event, user_id, role):
     """Start the existing Step Functions reschedule saga for the authenticated patient.
 
@@ -3881,7 +3920,7 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
         # Standard Step Functions StartExecution is idempotent for the same
         # execution name and identical input while the execution is running.
         try:
-            response = _aws_client("stepfunctions").start_execution(
+            response = _stepfunctions_client().start_execution(
                 stateMachineArn=state_machine_arn,
                 name=execution_name,
                 input=json.dumps(payload, default=_json_default, separators=(",", ":")),
@@ -3894,6 +3933,13 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                 "executionName": execution_name,
                 "status": "RUNNING",
             })
+        except (ConnectTimeoutError, EndpointConnectionError):
+            # The TCP connection to Step Functions was never established, so the
+            # request cannot have started an execution. It is safe to release the
+            # lock (a read timeout is different and deliberately keeps the lock).
+            logger.exception("RESCHEDULE_START_EXECUTION_UNREACHABLE appointmentId=%s", appointment_id)
+            _release_reschedule_lock(appointment_id, user_id, reschedule_id, payload["originalSlotId"])
+            return _response(503, {"message": "Unable to start the reschedule workflow. Please try again."})
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code == "ExecutionAlreadyExists":
@@ -3906,7 +3952,7 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                     + execution_name
                 )
                 try:
-                    execution = _aws_client("stepfunctions").describe_execution(
+                    execution = _stepfunctions_client().describe_execution(
                         executionArn=execution_arn
                     )
                     execution_status = execution.get("status", "UNKNOWN")
@@ -4706,4 +4752,3 @@ def lambda_handler(event, context):
     result = _lambda_handler_impl(event, context)
     _log_http_response(event or {}, context, result, started_at)
     return result
-
