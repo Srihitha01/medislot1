@@ -713,6 +713,9 @@ def _dispatch_one(event: dict):
         filter_policy = json.dumps({"patientId": patient_ids})
         subscriptions = sns.list_subscriptions_by_topic(TopicArn=topic).get("Subscriptions", [])
         matching = [x for x in subscriptions if x.get("Endpoint", "").lower() == endpoint and x.get("Protocol") == "email"]
+        LOG.info("NOTIFICATION_SNS_SUBSCRIPTIONS dispatchKey=%s patientId=%s endpoint=%s states=%s",
+                 dispatch_key, patient_id, endpoint,
+                 [("PENDING" if x.get("SubscriptionArn") == "PendingConfirmation" else "CONFIRMED") for x in matching] or "NONE_FOUND_WILL_SUBSCRIBE")
         if not matching:
             sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=endpoint,
                           Attributes={"FilterPolicy": filter_policy,
@@ -723,8 +726,10 @@ def _dispatch_one(event: dict):
                 if arn and arn != "PendingConfirmation":
                     sns.set_subscription_attributes(SubscriptionArn=arn, AttributeName="FilterPolicy", AttributeValue=filter_policy)
                     sns.set_subscription_attributes(SubscriptionArn=arn, AttributeName="FilterPolicyScope", AttributeValue="MessageAttributes")
-        sns.publish(TopicArn=topic, Subject=title, Message=f"{title}\n\n{message}\n\nMediSlot",
+        published = sns.publish(TopicArn=topic, Subject=title, Message=f"{title}\n\n{message}\n\nMediSlot",
                     MessageAttributes={"patientId": {"DataType": "String", "StringValue": str(int(patient_id))}})
+        LOG.info("NOTIFICATION_SNS_PUBLISHED dispatchKey=%s patientId=%s eventType=%s messageId=%s filter=%s",
+                 dispatch_key, patient_id, event_type, published.get("MessageId"), filter_policy)
         log_table.update_item(Key={"dispatchKey": dispatch_key}, UpdateExpression="SET #s=:sent, sentAt=:now REMOVE leaseUntil",
                               ExpressionAttributeNames={"#s": "status"},
                               ExpressionAttributeValues={":sent": "SENT", ":now": _now()})

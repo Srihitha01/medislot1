@@ -3538,13 +3538,24 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
     function renderPatients() {
         const search = ($("patientSearch").value || "").trim().toLowerCase();
 
+        const activeStatuses = ["booked", "confirmed", "rescheduled"];
+        const isActive = item => activeStatuses.includes(String(item.status || "").toLowerCase());
         const uniquePatients = new Map();
+        const counts = new Map();
 
+        // One card per patient. Show their active appointment if they have one;
+        // otherwise their most recent appointment (the list is newest first).
         appointmentItems.forEach(item => {
             const id = String(item.patient_user_id || item.patient_email || item.patient_name || "");
             if (!id) return;
 
-            if (!uniquePatients.has(id)) {
+            const c = counts.get(id) || { total: 0, active: 0 };
+            c.total += 1;
+            if (isActive(item)) c.active += 1;
+            counts.set(id, c);
+
+            const current = uniquePatients.get(id);
+            if (!current || (!isActive(current) && isActive(item))) {
                 uniquePatients.set(id, item);
             }
         });
@@ -3576,6 +3587,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
                 <p>City: ${escapeHTML(patient.patient_city || "Not provided")}</p>
                 <p>Consultation: ${escapeHTML(consultationDisplayName(patient.consultation_type || "—"))}</p>
                 <p>Appointment status: ${escapeHTML(patient.status || "—")}</p>
+                <p>Appointments: ${(counts.get(String(patient.patient_user_id || patient.patient_email || patient.patient_name || "")) || {}).total || 1} total, ${(counts.get(String(patient.patient_user_id || patient.patient_email || patient.patient_name || "")) || {}).active || 0} active</p>
             </div>
         `).join("");
     }
