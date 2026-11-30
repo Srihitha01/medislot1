@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import unquote
 from datetime import (
     date,
     datetime,
@@ -42,6 +43,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 _DDB = None
+_DDB_CLIENT = None
 _SSM = None
 _EVENTS = None
 _CLOUDWATCH = None
@@ -94,6 +96,56 @@ def _dynamodb():
         _DDB = boto3.resource("dynamodb", region_name=_aws_region())
 
     return _DDB
+
+
+def _dynamodb_client():
+    global _DDB_CLIENT
+
+    if _DDB_CLIENT is None:
+        _DDB_CLIENT = boto3.client("dynamodb", region_name=_aws_region())
+
+    return _DDB_CLIENT
+
+
+def _av_map(values):
+    from boto3.dynamodb.types import TypeSerializer
+
+    serializer = TypeSerializer()
+    return {key: serializer.serialize(value) for key, value in values.items()}
+
+
+MAX_ACTIVE_WAITLIST_ENTRIES = 5
+
+
+def _ensure_waitlist_counter(patient_id):
+    """Create the patient's counter from existing active entries if missing."""
+    counters = _table("WAITLIST_COUNTERS_TABLE")
+    key = {"patientId": str(patient_id)}
+
+    if counters.get_item(Key=key, ConsistentRead=True).get("Item"):
+        return
+
+    waitlist = _table("WAITLIST_TABLE")
+    kwargs = {
+        "IndexName": "gsi-patient",
+        "KeyConditionExpression": Key("patientId").eq(str(patient_id)),
+        "FilterExpression": Attr("status").is_in(["WAITING", "OFFERED"]),
+    }
+    active = 0
+    result = waitlist.query(**kwargs)
+    active += len(result.get("Items", []))
+    while result.get("LastEvaluatedKey"):
+        result = waitlist.query(**kwargs, ExclusiveStartKey=result["LastEvaluatedKey"])
+        active += len(result.get("Items", []))
+
+    try:
+        counters.put_item(
+            Item={**key, "waitlistCount": active},
+            ConditionExpression=Attr("patientId").not_exists(),
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
 
 
 def _ssm():
@@ -549,12 +601,47 @@ def _join_waitlist(event, user_id, role):
             "type": "WAITLIST",
         }
 
-        _table("WAITLIST_TABLE").put_item(
-            Item=item,
-            ConditionExpression=(
-                Attr("slotId").not_exists()
-                & Attr("waitlistKey").not_exists()
+        # A patient may hold only one active entry per slot.
+        existing = _table("WAITLIST_TABLE").query(
+            IndexName="gsi-patient",
+            KeyConditionExpression=(
+                Key("patientId").eq(str(user_id)) & Key("slotId").eq(slot_id)
             ),
+        )
+        if any(
+            row.get("status") in ("WAITING", "OFFERED")
+            for row in existing.get("Items", [])
+        ):
+            return _response(409, {"message": "Waitlist entry already exists"})
+
+        _ensure_waitlist_counter(user_id)
+
+        # Counter increment and entry creation succeed or fail together,
+        # so concurrent joins cannot exceed the cap.
+        _dynamodb_client().transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": os.environ["WAITLIST_COUNTERS_TABLE"],
+                        "Key": _av_map({"patientId": str(user_id)}),
+                        "UpdateExpression": "SET waitlistCount = waitlistCount + :one",
+                        "ConditionExpression": "waitlistCount < :cap",
+                        "ExpressionAttributeValues": _av_map(
+                            {":one": 1, ":cap": MAX_ACTIVE_WAITLIST_ENTRIES}
+                        ),
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": os.environ["WAITLIST_TABLE"],
+                        "Item": _av_map(item),
+                        "ConditionExpression": (
+                            "attribute_not_exists(slotId) "
+                            "AND attribute_not_exists(waitlistKey)"
+                        ),
+                    }
+                },
+            ]
         )
 
         return _response(
@@ -563,14 +650,15 @@ def _join_waitlist(event, user_id, role):
         )
 
     except ClientError as exc:
-        if (
-            exc.response.get("Error", {}).get("Code")
-            == "ConditionalCheckFailedException"
-        ):
-            return _response(
-                409,
-                {"message": "Waitlist entry already exists"},
-            )
+        code = exc.response.get("Error", {}).get("Code")
+        if code == "TransactionCanceledException":
+            reasons = exc.response.get("CancellationReasons", [])
+            if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                return _response(
+                    409,
+                    {"message": "Waitlist limit reached (maximum 5 active entries)"},
+                )
+            return _response(409, {"message": "Waitlist entry already exists"})
 
         logger.exception("Waitlist join failed")
 
@@ -644,12 +732,37 @@ def _leave_waitlist(slot_id, user_id):
                 item.get("type") == "WAITLIST"
                 and item.get("status") == "WAITING"
             ):
-                table.delete_item(
-                    Key={
-                        "slotId": item["slotId"],
-                        "waitlistKey": item["waitlistKey"],
-                    }
-                )
+                _ensure_waitlist_counter(user_id)
+                try:
+                    _dynamodb_client().transact_write_items(
+                        TransactItems=[
+                            {
+                                "Delete": {
+                                    "TableName": os.environ["WAITLIST_TABLE"],
+                                    "Key": _av_map({
+                                        "slotId": item["slotId"],
+                                        "waitlistKey": item["waitlistKey"],
+                                    }),
+                                    "ConditionExpression": "#s = :waiting",
+                                    "ExpressionAttributeNames": {"#s": "status"},
+                                    "ExpressionAttributeValues": _av_map({":waiting": "WAITING"}),
+                                }
+                            },
+                            {
+                                "Update": {
+                                    "TableName": os.environ["WAITLIST_COUNTERS_TABLE"],
+                                    "Key": _av_map({"patientId": str(user_id)}),
+                                    "UpdateExpression": "SET waitlistCount = waitlistCount - :one",
+                                    "ConditionExpression": "waitlistCount >= :one",
+                                    "ExpressionAttributeValues": _av_map({":one": 1}),
+                                }
+                            },
+                        ]
+                    )
+                except ClientError as exc:
+                    if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                        continue  # entry changed state concurrently
+                    raise
 
                 removed += 1
 
@@ -2342,15 +2455,24 @@ def _doctor_update_appointment_outcome(doctor_id, appointment_id, event):
             "Please contact the clinic if you believe this is incorrect."
         )
 
-    # Keep the project's existing in-app + SNS notification path.
-    _notify_patient(
-        patient_id,
-        int(appointment_id),
-        notification_type,
-        title,
-        message,
-        patient_email,
-    )
+    if requested_status == "completed":
+        # The appointment status is committed before publishing. The notification
+        # consumer sends the patient and doctor emails and persists the patient inbox item.
+        _publish_medislot_event("ConsultationCompleted", {
+            "appointmentId": int(appointment_id),
+            "patientId": int(patient_id),
+            "doctorId": int(doctor_id),
+        })
+    else:
+        # Preserve the existing no-show notification behavior; no doctor email is sent.
+        _notify_patient(
+            patient_id,
+            int(appointment_id),
+            notification_type,
+            title,
+            message,
+            patient_email,
+        )
 
     return _response(
         200,
@@ -2983,19 +3105,22 @@ def _cancel_doctor_slot(slot_id, doctor_id):
             return _response(403, {"message": "You can only cancel your own slot"})
         if current.get("status") == "CANCELLED":
             return _response(200, {"message": "Slot is already cancelled", "slotId": slot_id, "cancelledAppointments": 0})
-        if current.get("status") == "OPEN":
+        current_status = str(current.get("status", "")).upper()
+        if current_status in {"OPEN", "FULL"}:
+            # FULL slots are cancellable too: transition them to CANCELLING
+            # atomically so no new reservation can race with the cancellation.
             slots.update_item(
                 Key={"slotId": slot_id},
                 UpdateExpression="SET #st=:cancelling, pendingReservations=if_not_exists(pendingReservations,:zero), updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
-                ConditionExpression="#st=:open AND doctorId=:doctor",
+                ConditionExpression="#st=:current AND doctorId=:doctor",
                 ExpressionAttributeNames={"#st": "status", "#v": "version"},
                 ExpressionAttributeValues={
-                    ":cancelling": "CANCELLING", ":open": "OPEN", ":now": now_iso,
+                    ":cancelling": "CANCELLING", ":current": current_status, ":now": now_iso,
                     ":zero": 0, ":one": 1, ":doctor": str(doctor_id),
                 },
             )
-        elif current.get("status") != "CANCELLING":
-            return _response(409, {"message": f"Slot cannot be cancelled from status {current.get('status')}"})
+        elif current_status != "CANCELLING":
+            return _response(409, {"message": f"Slot cannot be cancelled from status {current_status}"})
 
         deadline = time.monotonic() + float(os.environ.get("SLOT_CANCELLATION_DRAIN_SECONDS", "20"))
         while True:
@@ -3037,19 +3162,20 @@ def _cancel_doctor_slot(slot_id, doctor_id):
             if any(row["slot_start_utc"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) for row in appointments):
                 conn.rollback()
                 try:
+                    restored_status = "FULL" if int(latest.get("bookedCount", 0)) >= int(latest.get("capacity", 0) or 0) else "OPEN"
                     slots.update_item(
                         Key={"slotId": slot_id},
-                        UpdateExpression="SET #st=:open, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
+                        UpdateExpression="SET #st=:restored, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
                         ConditionExpression="#st=:cancelling AND pendingReservations=:zero",
                         ExpressionAttributeNames={"#st": "status", "#v": "version"},
                         ExpressionAttributeValues={
-                            ":open": "OPEN", ":cancelling": "CANCELLING",
+                            ":restored": restored_status, ":cancelling": "CANCELLING",
                             ":now": datetime.now(timezone.utc).isoformat(), ":zero": 0, ":one": 1,
                         },
                     )
                 except Exception:
                     logger.exception("Unable to restore slot after started-appointment cancellation rejection slotId=%s", slot_id)
-                return _response(409, {"message": "A slot containing a started appointment cannot be cancelled", "slotStatus": "OPEN"})
+                return _response(409, {"message": "A slot containing a started appointment cannot be cancelled", "slotStatus": restored_status})
             for row in appointments:
                 aid, pid = int(row["appointment_id"]), int(row["patient_user_id"])
                 fee = Decimal(str(row["fee_amount"]))
@@ -4055,7 +4181,16 @@ def _lambda_handler_impl(event, context):
         if method == "POST" and doctor_slot_cancel:
             if role != "doctor":
                 return _response(403, {"message": "Only doctors can cancel their own slots"})
-            return _cancel_doctor_slot(doctor_slot_cancel.group(1), user_id)
+
+            # API Gateway can pass a path component with URL-escaped characters.
+            # Slot IDs contain reserved characters such as '#', ':' and '+'.
+            # Decode the captured component once before using it as the DynamoDB key.
+            try:
+                slot_id = unquote(doctor_slot_cancel.group(1), errors="strict")
+            except (UnicodeDecodeError, ValueError):
+                return _response(400, {"message": "Invalid URL encoding in slotId"})
+
+            return _cancel_doctor_slot(slot_id, user_id)
 
         # Doctor refund ledger
         if path == "/doctors/me/refunds" and role == "doctor" and method == "GET":
