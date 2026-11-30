@@ -388,40 +388,90 @@ async function loadWaitlists(){
   if(offerTicks.length){offerTicks.forEach(f=>f());offerTimer=setInterval(()=>offerTicks.forEach(f=>f()),1000)}
  }catch(e){out.replaceChildren(node('p','Could not load waitlists: '+e.message,'empty'))}
 }
+function makeRescheduleKey(){
+  // Random idempotency token; this is not a UUID or a database identifier.
+  const bytes=new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
 function addRescheduleControl(row,a){
- if(!a.slotId||!a.doctorId)return;
- const used=Number(a.rescheduleCount||0),tooLate=asUtc(a.slotStartUtc).getTime()-Date.now()<=6*3600*1000;
- const btn=node('button',used>=2?'Reschedule limit reached':(tooLate?'Reschedule closed (within 6 hours)':'Reschedule'),'secondary-btn');btn.type='button';btn.style.marginLeft='8px';
- if(used>=2||tooLate){btn.disabled=true;row.append(btn);return}
- const panel=node('div','','refund-line');panel.hidden=true;
- btn.onclick=async()=>{
-  if(!panel.hidden){panel.hidden=true;return}
-  panel.hidden=false;panel.replaceChildren(node('span','Loading available slots…'));
-  try{
-   const start=new Date(),end=new Date(start.getTime()+30*86400000),p=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString()});
-   const d=await api('/doctors/'+a.doctorId+'/slots?'+p);
-   const opts=(d.items||[]).filter(s=>Number(s.freeSeats)>0&&s.slotId!==a.slotId&&String(s.consultationTypeId)===String(a.consultationTypeId)).sort((x,y)=>new Date(x.startUtc)-new Date(y.startUtc));
-   if(!opts.length){panel.replaceChildren(node('span','No other open slots with this doctor for the same consultation type. If the slot you want is full, join its waitlist from Find a doctor.'));return}
-   const sel=document.createElement('select');for(const s of opts){const o=document.createElement('option');o.value=s.slotId;o.textContent=slotLabel(s.startUtc,s.endUtc);sel.append(o)}
-   const go=node('button','Confirm reschedule','primary-btn');go.type='button';
-   go.onclick=async()=>{
-    const target=sel.value,k=a.appointmentId+':'+target;
-    if(!rescheduleKeys.has(k))rescheduleKeys.set(k,crypto.randomUUID());
-    if(!confirm('Move this appointment to the selected slot? You can reschedule at most twice.'))return;
-    go.disabled=true;sel.disabled=true;
+  // Support both camelCase and SQL-style API fields. Older responses may
+  // omit slotId/doctorId, so recover them from the canonical slot key.
+  const rawSlotId=a.slotId||a.slot_id||'';
+  const slotParts=String(rawSlotId).split('#');
+  const doctorId=String(a.doctorId??a.doctorUserId??slotParts[0]??'');
+  const consultationTypeId=String(a.consultationTypeId??a.consultation_type_id??slotParts[1]??'');
+  const originalStart=a.slotStartUtc||a.startUtc||a.slot_start_utc;
+  if(!doctorId||!consultationTypeId||!originalStart){
+    console.warn('Reschedule action omitted: appointment response is missing doctor/consultation/time fields',a);
+    return;
+  }
+  const used=Number(a.rescheduleCount??a.reschedule_count??0);
+  const tooLate=asUtc(originalStart).getTime()-Date.now()<=6*3600*1000;
+  const btn=node('button',used>=2?'Reschedule limit reached':(tooLate?'Reschedule closed (within 6 hours)':'Reschedule'),'secondary-btn');
+  btn.type='button';btn.style.marginLeft='8px';
+  if(used>=2||tooLate){btn.disabled=true;row.append(btn);return}
+  const panel=node('div','','refund-line');panel.hidden=true;
+  btn.onclick=async()=>{
+    if(!panel.hidden){panel.hidden=true;return}
+    panel.hidden=false;panel.replaceChildren(node('span','Loading available slots…'));
     try{
-     const r=await api('/appointments/'+a.appointmentId,{method:'PATCH',headers:{'Idempotency-Key':rescheduleKeys.get(k)},body:JSON.stringify({targetSlotId:target})});
-     notice(r.message||'Reschedule started…');
-     let done=false;
-     for(let i=0;i<20&&!done;i++){await new Promise(res=>setTimeout(res,2000));const cur=await api('/patients/me/appointments');const m=(cur.items||[]).find(x=>String(x.appointmentId)===String(a.appointmentId));if(m&&m.slotId===target)done=true}
-     notice(done?'Appointment rescheduled.':'Reschedule is still processing. Refresh in a moment and check Notifications.');
-     await loadAppointments();await loadNotifications();await refreshDoctorSlots();
-    }catch(e){notice(e.message,true);go.disabled=false;sel.disabled=false}
-   };
-   panel.replaceChildren(node('span','Choose a new slot with the same doctor: '),sel,go);
-  }catch(e){panel.replaceChildren(node('span','Could not load slots: '+e.message))}
- };
- row.append(btn,panel);
+      const start=new Date(),end=new Date(start.getTime()+30*86400000);
+      const params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString()});
+      const data=await api('/doctors/'+encodeURIComponent(doctorId)+'/slots?'+params);
+      const opts=(data.items||[]).filter(slot=>
+        Number(slot.freeSeats)>0 &&
+        String(slot.consultationTypeId)===consultationTypeId &&
+        String(slot.slotId)!==String(rawSlotId) &&
+        asUtc(slot.startUtc).getTime()!==asUtc(originalStart).getTime()
+      ).sort((x,y)=>new Date(x.startUtc)-new Date(y.startUtc));
+      if(!opts.length){
+        panel.replaceChildren(node('span','No other open slots with this doctor for the same consultation type. If the slot you want is full, join its waitlist from Find a doctor.'));
+        return;
+      }
+      const select=document.createElement('select');
+      for(const slot of opts){
+        const option=document.createElement('option');
+        option.value=slot.slotId;option.textContent=slotLabel(slot.startUtc,slot.endUtc);select.append(option);
+      }
+      const confirmButton=node('button','Confirm reschedule','primary-btn');confirmButton.type='button';
+      confirmButton.onclick=async()=>{
+        const target=select.value,key=String(a.appointmentId)+':'+target;
+        if(!rescheduleKeys.has(key))rescheduleKeys.set(key,makeRescheduleKey());
+        if(!confirm('Move this appointment to the selected slot? You can reschedule at most twice.'))return;
+        confirmButton.disabled=true;select.disabled=true;
+        try{
+          const result=await api('/appointments/'+encodeURIComponent(a.appointmentId),{
+            method:'PATCH',
+            headers:{'Idempotency-Key':rescheduleKeys.get(key)},
+            body:JSON.stringify({targetSlotId:target})
+          });
+          notice(result.message||'Reschedule started…');
+          let done=false;
+          const targetSlot=opts.find(slot=>String(slot.slotId)===String(target));
+          for(let attempt=0;attempt<20&&!done;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,2000));
+            const current=await api('/patients/me/appointments');
+            const moved=(current.items||[]).find(item=>String(item.appointmentId)===String(a.appointmentId));
+            const movedSlotId=moved&&(moved.slotId||moved.slot_id);
+            const movedStart=moved&&(moved.slotStartUtc||moved.slot_start_utc);
+            done=Boolean(moved&&(
+              String(movedSlotId||'')===String(target) ||
+              (targetSlot&&movedStart&&asUtc(movedStart).getTime()===asUtc(targetSlot.startUtc).getTime())
+            ));
+          }
+          notice(done?'Appointment rescheduled successfully.':'Reschedule is still processing. Refresh shortly to check its status.');
+          await loadAppointments();await loadNotifications();await refreshDoctorSlots();
+        }catch(error){
+          notice(error.message,true);confirmButton.disabled=false;select.disabled=false;
+        }
+      };
+      panel.replaceChildren(node('span','Choose a new slot with the same doctor: '),select,confirmButton);
+    }catch(error){
+      panel.replaceChildren(node('span','Could not load available slots: '+error.message));
+    }
+  };
+  row.append(btn,panel);
 }
 document.querySelector('#refreshWaitlists').onclick=loadWaitlists;
 document.querySelector('#refreshAppointments').onclick=loadAppointments;document.querySelector('#refreshNotifications').onclick=loadNotifications;
