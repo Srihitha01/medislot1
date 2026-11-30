@@ -134,6 +134,9 @@ Resources:
                 Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
                 Resource: !Ref DoctorNotificationsTopic
               - Effect: Allow
+                Action: [sns:GetSubscriptionAttributes]
+                Resource: !Sub ${DoctorNotificationsTopic}:*
+              - Effect: Allow
                 Action: [events:PutEvents]
                 Resource: !GetAtt MediSlotEventBus.Arn
               - Effect: Allow
@@ -663,6 +666,7 @@ Resources:
           HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
           DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
           PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          DOCTOR_NOTIFICATIONS_TOPIC_ARN: !Ref DoctorNotificationsTopic
           HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
           NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
 
@@ -873,7 +877,7 @@ Resources:
       State: ENABLED
       EventPattern:
         source: [medislot.appointments]
-        detail-type: [AppointmentBooked, AppointmentRescheduled, AppointmentCancelled, WaitlistOfferIssued, WaitlistOfferExpired, WaitlistOfferAccepted, AppointmentReminder24H, AppointmentReminder2H, ConsultationCompleted]
+        detail-type: [WaitlistJoined, WaitlistLeft, AppointmentBooked, AppointmentRescheduled, AppointmentCancelled, WaitlistOfferIssued, WaitlistOfferExpired, WaitlistOfferAccepted, AppointmentReminder24H, AppointmentReminder2H, ConsultationCompleted]
       Targets:
         - Id: NotificationQueueTarget
           Arn: !GetAtt NotificationQueue.Arn

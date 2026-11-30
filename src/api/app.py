@@ -657,6 +657,7 @@ def _join_waitlist(event, user_id, role):
             ]
         )
 
+        _publish_medislot_event("WaitlistJoined", {"slotId": slot_id, "patientId": int(user_id), "eventId": waitlist_key})
         return _response(
             201,
             {"waitlistEntry": item},
@@ -778,6 +779,7 @@ def _leave_waitlist(slot_id, user_id):
                     raise
 
                 removed += 1
+                _publish_medislot_event("WaitlistLeft", {"slotId": slot_id, "patientId": int(user_id), "eventId": item["waitlistKey"]})
 
         if not removed:
             return _response(
