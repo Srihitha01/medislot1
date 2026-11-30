@@ -135,7 +135,9 @@ Resources:
                 Resource: !Ref DoctorNotificationsTopic
               - Effect: Allow
                 Action: [sns:GetSubscriptionAttributes]
-                Resource: !Sub ${DoctorNotificationsTopic}:*
+                Resource:
+                  - !Ref DoctorNotificationsTopic
+                  - !Sub "${DoctorNotificationsTopic}:*"
               - Effect: Allow
                 Action: [events:PutEvents]
                 Resource: !GetAtt MediSlotEventBus.Arn

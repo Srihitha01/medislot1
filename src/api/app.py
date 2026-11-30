@@ -2820,11 +2820,12 @@ def _book_appointment(event, user_id, role):
                     ConditionExpression=(
                         "attribute_exists(slotId) AND #st = :open "
                         "AND bookedCount < #cap AND startUtc > :now "
+                        "AND (attribute_not_exists(heldOfferId) OR holdExpiresAt <= :epoch) "
                         "AND (attribute_not_exists(#ver) OR #ver = :expected)"
                     ),
                     ExpressionAttributeNames={"#st": "status", "#ver": "version", "#cap": "capacity"},
                     ExpressionAttributeValues={
-                        ":zero": 0, ":one": 1, ":now": now, ":open": "OPEN",
+                        ":zero": 0, ":one": 1, ":now": now, ":open": "OPEN", ":epoch": int(time.time()),
                         ":expected": current_version, ":next": current_version + 1,
                     },
                     ReturnValues="ALL_NEW",
@@ -4297,8 +4298,10 @@ def _public_doctor_slots(doctor_id, event):
                 _repair_slot_booked_count(slots_table, item, active, now)
                 booked = active
             item["bookedCount"] = booked
-        if int(item.get("capacity", 0)) > booked:
-            item["freeSeats"] = int(item["capacity"]) - booked
+        held = bool(item.get("heldOfferId") and int(item.get("holdExpiresAt", 0)) > int(now_dt.timestamp()))
+        item["heldSeats"] = int(held)
+        item["freeSeats"] = 0 if held else max(0, int(item.get("capacity", 0)) - booked)
+        if item["freeSeats"] > 0 or str(params.get("includeFull", "")).lower() == "true":
             visible.append(item)
     payload["items"] = visible
     payload["count"] = len(visible)
@@ -4636,7 +4639,7 @@ def _lambda_handler_impl(event, context):
                 )
 
             return _leave_waitlist(
-                match.group(1),
+                unquote(match.group(1)),
                 user_id,
             )
 

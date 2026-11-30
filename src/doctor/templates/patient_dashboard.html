@@ -273,8 +273,8 @@ function renderCalendar(){
   const y=calendarMonthDate.getFullYear(),m=calendarMonthDate.getMonth(),first=new Date(y,m,1).getDay(),days=new Date(y,m+1,0).getDate();
   monthLabel.textContent=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(new Date(y,m,1));
   for(let i=0;i<first;i++)grid.append(node('div','','calendar-day'));
-  const counts=new Map();for(const item of allDoctorSlots){if(Number(item.freeSeats)>0){const k=indiaDateKey(item.startUtc);counts.set(k,(counts.get(k)||0)+1)}}
-  for(let day=1;day<=days;day++){const key=`${y}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`,count=counts.get(key)||0,b=node('button',String(day),'calendar-day');b.type='button';b.disabled=count===0;b.classList.toggle('has-slots',count>0);if(key===selectedSlotDate)b.classList.add('selected');b.title=count?`${count} available slot(s)`:'No available slots';if(count)b.append(node('span','','dot'));b.onclick=()=>{selectedSlotDate=key;document.querySelector('#slotDateFilter').value='day';document.querySelector('#singleDateWrap').hidden=false;document.querySelector('#customRangeWrap').hidden=true;document.querySelector('#singleSlotDate').value=key;renderCalendar();renderFilteredSlots()};grid.append(b)}
+  const counts=new Map();for(const item of [...allDoctorSlots,...fullDoctorSlots]){if(Number(item.freeSeats)>=0){const k=indiaDateKey(item.startUtc);counts.set(k,(counts.get(k)||0)+1)}}
+  for(let day=1;day<=days;day++){const key=`${y}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`,count=counts.get(key)||0,b=node('button',String(day),'calendar-day');b.type='button';b.disabled=count===0;b.classList.toggle('has-slots',count>0);if(key===selectedSlotDate)b.classList.add('selected');b.title=count?`${count} appointment slot(s)`:'No available slots';if(count)b.append(node('span','','dot'));b.onclick=()=>{selectedSlotDate=key;document.querySelector('#slotDateFilter').value='day';document.querySelector('#singleDateWrap').hidden=false;document.querySelector('#customRangeWrap').hidden=true;document.querySelector('#singleSlotDate').value=key;renderCalendar();renderFilteredSlots()};grid.append(b)}
 }
 let selectedSlotDate='';
 function getFilterRange(){
@@ -347,7 +347,7 @@ function renderWaitlistSlots(out,from,to,consultationById,fmt){
 async function joinWaitlist(slotId,btn){
  btn.disabled=true;
  try{
-  await api('/slots/'+encodeURIComponent(slotId)+'/waitlist',{method:'POST',body:JSON.stringify({slotId})});
+  await api('/waitlist',{method:'POST',body:JSON.stringify({slotId})});
   btn.textContent='On waitlist';
   notice('You are on the waitlist. If a seat opens you will get a notification and a limited time to accept it. See My waitlists.');
  }catch(e){notice(e.message,true);btn.disabled=false}
@@ -363,7 +363,7 @@ async function loadWaitlists(){
  if(offerTimer){clearInterval(offerTimer);offerTimer=null}offerTicks=[];
  out.replaceChildren(node('p','Loading your waitlists…','empty'));
  try{
-  const d=await api('/patients/me/waitlists');out.replaceChildren();
+  const d=await api('/waitlist');out.replaceChildren();
   document.querySelector('#waitlistSummary').textContent=`${d.activeWaitlistCount??d.count} of ${d.limit||5} active waitlists used.`;
   if(!d.items||!d.items.length){out.append(node('div','You are not on any waitlist. Open a doctor with a fully booked slot to join one.','empty-state'));return}
   for(const w of d.items){
@@ -375,7 +375,7 @@ async function loadWaitlists(){
    left.append(node('p',offered?'A seat is being held for you.':`Waiting since ${fmtIst(w.joinedAt,{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}`));
    top.append(left,node('span',offered?'Offer available':'Waiting','status-pill'));row.append(top);
    const leave=node('button','Leave waitlist','danger-btn');leave.type='button';
-   leave.onclick=async()=>{if(!confirm('Leave this waitlist?'))return;leave.disabled=true;try{await api('/slots/'+encodeURIComponent(w.slotId)+'/waitlist',{method:'DELETE'});notice('You left the waitlist.');await loadWaitlists()}catch(e){notice(e.message,true);leave.disabled=false}};
+   leave.onclick=async()=>{if(!confirm('Leave this waitlist?'))return;leave.disabled=true;try{await api('/waitlist/'+encodeURIComponent(w.slotId),{method:'DELETE'});notice('You left the waitlist.');await loadWaitlists()}catch(e){notice(e.message,true);leave.disabled=false}};
    if(offered){
     const line=node('div','','refund-line'),accept=node('button','Accept offer','primary-btn');accept.type='button';
     const exp=Number(w.offerExpiresAt||0)*1000;
