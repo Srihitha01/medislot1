@@ -611,137 +611,199 @@ def waitlist_event_consumer(event: dict, context=None):
     return {"batchItemFailures": failures}
 
 
-def _appointment_email(patient_id: int):
+def _user_email(user_id: int, role: str):
+    """Resolve an email address only for the expected MediSlot account role."""
     conn = _db()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT email, name FROM users WHERE user_id=%s AND role='patient'", (patient_id,))
+            cur.execute(
+                "SELECT email, name FROM users WHERE user_id=%s AND role=%s",
+                (int(user_id), role),
+            )
             return cur.fetchone() or {}
     finally:
         conn.close()
 
 
-def _patient_ids_for_email(email: str, fallback_patient_id: int) -> list[str]:
-    conn = _db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT user_id FROM users WHERE role='patient' AND LOWER(email)=LOWER(%s)", (email,))
-            ids = [str(int(row["user_id"])) for row in cur.fetchall()]
-        if str(fallback_patient_id) not in ids:
-            ids.append(str(fallback_patient_id))
-        return sorted(set(ids), key=int)
-    finally:
-        conn.close()
-
-
-def _dispatch_one(event: dict):
-    detail = event.get("detail") or event
-    event_type = event.get("detail-type") or detail.get("eventType") or detail.get("notificationType")
-    patient_id = detail.get("patientId")
-    appointment_id = detail.get("appointmentId")
-    offer_id = detail.get("offerId")
-    interval = detail.get("eventOrInterval")
-    recipient = str(patient_id or detail.get("recipientId") or "")
-    identity = str(appointment_id or offer_id or detail.get("slotId") or detail.get("eventId") or "EVENT")
-    if not event_type or not recipient:
-        _error("INVALID_NOTIFICATION_EVENT", "event type and recipient are required")
-    dispatch_key = f"{identity}#{interval or event_type}#{recipient}"
-    log_table = _table("DISPATCH_LOG_TABLE")
+def _claim_dispatch(dispatch_key: str, appointment_id, event_type: str, recipient: str):
+    """Acquire a recipient-specific dispatch lease; each recipient retries independently."""
+    table = _table("DISPATCH_LOG_TABLE")
     now = _now()
-    existing = log_table.get_item(Key={"dispatchKey": dispatch_key}, ConsistentRead=True).get("Item")
+    existing = table.get_item(Key={"dispatchKey": dispatch_key}, ConsistentRead=True).get("Item")
     if existing and existing.get("status") == "SENT":
-        return {"duplicate": True, "dispatchKey": dispatch_key}
+        return False
     if existing and existing.get("status") == "PENDING" and int(existing.get("leaseUntil", 0)) > now:
-        # Do not acknowledge this SQS message while another attempt owns the lease.
-        # If that worker crashes, SQS redelivery will retry after the lease expires.
         raise RuntimeError(f"Notification dispatch is currently leased: {dispatch_key}")
     if existing:
-        log_table.update_item(Key={"dispatchKey": dispatch_key},
+        table.update_item(
+            Key={"dispatchKey": dispatch_key},
             UpdateExpression="SET #s=:pending, leaseUntil=:lease, updatedAt=:now",
             ConditionExpression="#s=:failed OR (#s=:pending AND leaseUntil <= :now)",
             ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":pending": "PENDING", ":failed": "FAILED", ":lease": now+300, ":now": now})
+            ExpressionAttributeValues={":pending": "PENDING", ":failed": "FAILED", ":lease": now + 300, ":now": now},
+        )
     else:
-        try:
-            log_table.put_item(Item={"dispatchKey": dispatch_key, "appointmentId": int(appointment_id) if appointment_id else 0,
-                                     "eventOrInterval": str(interval or event_type), "recipient": recipient,
-                                     "status": "PENDING", "createdAt": now, "leaseUntil": now+300,
-                                     "expiresAt": now + int(os.environ.get("DISPATCH_TTL_SECONDS", "7776000"))},
-                               ConditionExpression=Attr("dispatchKey").not_exists())
-        except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                return {"duplicate": True, "dispatchKey": dispatch_key}
-            raise
+        table.put_item(
+            Item={
+                "dispatchKey": dispatch_key,
+                "appointmentId": int(appointment_id) if appointment_id else 0,
+                "eventOrInterval": str(event_type),
+                "recipient": recipient,
+                "status": "PENDING",
+                "createdAt": now,
+                "leaseUntil": now + 300,
+                "expiresAt": now + int(os.environ.get("DISPATCH_TTL_SECONDS", "7776000")),
+            },
+            ConditionExpression=Attr("dispatchKey").not_exists(),
+        )
+    return True
+
+
+def _mark_dispatch(dispatch_key: str, status: str):
+    table = _table("DISPATCH_LOG_TABLE")
+    if status == "SENT":
+        table.update_item(
+            Key={"dispatchKey": dispatch_key},
+            UpdateExpression="SET #s=:sent, sentAt=:now REMOVE leaseUntil",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":sent": "SENT", ":now": _now()},
+        )
+    else:
+        table.update_item(
+            Key={"dispatchKey": dispatch_key},
+            UpdateExpression="SET #s=:failed, failedAt=:now REMOVE leaseUntil",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":failed": "FAILED", ":now": _now()},
+        )
+
+
+def _ensure_doctor_email_subscription(sns, topic: str, email: str) -> None:
+    """Create one doctor email subscription if absent; SNS confirmation is required."""
+    endpoint = email.strip().lower()
+    subscriptions = sns.list_subscriptions_by_topic(TopicArn=topic).get("Subscriptions", [])
+    found = any(
+        item.get("Protocol") == "email"
+        and str(item.get("Endpoint", "")).strip().lower() == endpoint
+        for item in subscriptions
+    )
+    if not found:
+        sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=endpoint, ReturnSubscriptionArn=True)
+        LOG.info("DOCTOR_EMAIL_CONFIRMATION_REQUIRED endpoint=%s", endpoint)
+
+
+def _dispatch_recipient(event_type: str, detail: dict, recipient_type: str, user_id: int,
+                        title: str, message: str, sns) -> dict:
+    appointment_id = detail.get("appointmentId")
+    interval = detail.get("eventOrInterval")
+    identity = str(appointment_id or detail.get("offerId") or detail.get("slotId") or detail.get("eventId") or "EVENT")
+    dispatch_key = f"{identity}#{interval or event_type}#{recipient_type.upper()}#{int(user_id)}"
+    if not _claim_dispatch(dispatch_key, appointment_id, event_type, f"{recipient_type}:{user_id}"):
+        return {"duplicate": True, "dispatchKey": dispatch_key}
+
     try:
-        person = _appointment_email(int(patient_id))
-        email = person.get("email")
+        role = "patient" if recipient_type == "patient" else "doctor"
+        person = _user_email(int(user_id), role)
+        email = str(person.get("email") or "").strip().lower()
         if not email:
-            raise RuntimeError(f"Patient email not found for patientId={patient_id}")
-        notification_copy = {
-            "AppointmentBooked": ("Appointment confirmed", "Your MediSlot appointment is confirmed."),
-            "AppointmentRescheduled": ("Appointment rescheduled", "Your MediSlot appointment has been rescheduled."),
-            "AppointmentCancelled": ("Appointment cancelled", "Your MediSlot appointment has been cancelled. Please review the refund details in MediSlot."),
-            "WaitlistOfferIssued": ("A waitlist seat is available", "A seat has opened for you. Open MediSlot to accept the offer before it expires."),
-            "WaitlistOfferExpired": ("Waitlist offer expired", "Your waitlist offer has expired. You can join the waitlist again if you still need this slot."),
-            "WaitlistOfferAccepted": ("Waitlist offer accepted", "Your waitlist offer was accepted and your appointment is confirmed."),
-            "AppointmentReminder24H": ("Appointment reminder", "Your MediSlot appointment is scheduled in 24 hours."),
-            "AppointmentReminder2H": ("Appointment reminder", "Your MediSlot appointment is scheduled in 2 hours."),
-        }
-        default_title, default_message = notification_copy.get(event_type, (f"MediSlot: {event_type}", f"Your MediSlot appointment has an update: {event_type}."))
-        title = str(detail.get("title") or default_title)[:100]
-        message = str(detail.get("message") or default_message)
-        if patient_id:
+            raise RuntimeError(f"{role.title()} email not found for userId={user_id}")
+
+        if recipient_type == "patient":
             conn = _db()
             try:
                 with conn.cursor() as cur:
-                    cur.execute("""INSERT INTO patient_notifications
-                                    (patient_user_id, appointment_id, notification_type, dispatch_key, title, message)
-                                    VALUES (%s,%s,%s,%s,%s,%s)
-                                    ON DUPLICATE KEY UPDATE notification_id=LAST_INSERT_ID(notification_id)""",
-                                (int(patient_id), int(appointment_id) if appointment_id else None,
-                                 str(event_type)[:50], dispatch_key, title, message))
+                    cur.execute(
+                        """INSERT INTO patient_notifications
+                           (patient_user_id, appointment_id, notification_type, dispatch_key, title, message)
+                           VALUES (%s,%s,%s,%s,%s,%s)
+                           ON DUPLICATE KEY UPDATE notification_id=LAST_INSERT_ID(notification_id)""",
+                        (int(user_id), int(appointment_id) if appointment_id else None,
+                         str(event_type)[:50], dispatch_key, title, message),
+                    )
                 conn.commit()
             except Exception:
                 conn.rollback()
                 raise
             finally:
                 conn.close()
-        sns = boto3.client("sns", region_name=_region())
-        topic = os.environ["PATIENT_NOTIFICATIONS_TOPIC_ARN"]
-        endpoint = email.strip().lower()
-        patient_ids = _patient_ids_for_email(endpoint, int(patient_id))
-        filter_policy = json.dumps({"patientId": patient_ids})
-        subscriptions = sns.list_subscriptions_by_topic(TopicArn=topic).get("Subscriptions", [])
-        matching = [x for x in subscriptions if x.get("Endpoint", "").lower() == endpoint and x.get("Protocol") == "email"]
-        LOG.info("NOTIFICATION_SNS_SUBSCRIPTIONS dispatchKey=%s patientId=%s endpoint=%s states=%s",
-                 dispatch_key, patient_id, endpoint,
-                 [("PENDING" if x.get("SubscriptionArn") == "PendingConfirmation" else "CONFIRMED") for x in matching] or "NONE_FOUND_WILL_SUBSCRIBE")
-        if not matching:
-            sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=endpoint,
-                          Attributes={"FilterPolicy": filter_policy,
-                                      "FilterPolicyScope": "MessageAttributes"})
+            topic = os.environ["PATIENT_NOTIFICATIONS_TOPIC_ARN"]
+            # Patient subscriptions and their patientId filter policies are created by
+            # the registration flow. Never mutate subscription attributes per event.
+            sns.publish(
+                TopicArn=topic, Subject=title[:100],
+                Message=f"{title}\n\n{message}\n\nMediSlot",
+                MessageAttributes={"patientId": {"DataType": "String", "StringValue": str(int(user_id))}},
+            )
         else:
-            for subscription in matching:
-                arn = subscription.get("SubscriptionArn")
-                if arn and arn != "PendingConfirmation":
-                    sns.set_subscription_attributes(SubscriptionArn=arn, AttributeName="FilterPolicy", AttributeValue=filter_policy)
-                    sns.set_subscription_attributes(SubscriptionArn=arn, AttributeName="FilterPolicyScope", AttributeValue="MessageAttributes")
-        published = sns.publish(TopicArn=topic, Subject=title, Message=f"{title}\n\n{message}\n\nMediSlot",
-                    MessageAttributes={"patientId": {"DataType": "String", "StringValue": str(int(patient_id))}})
-        LOG.info("NOTIFICATION_SNS_PUBLISHED dispatchKey=%s patientId=%s eventType=%s messageId=%s filter=%s",
-                 dispatch_key, patient_id, event_type, published.get("MessageId"), filter_policy)
-        log_table.update_item(Key={"dispatchKey": dispatch_key}, UpdateExpression="SET #s=:sent, sentAt=:now REMOVE leaseUntil",
-                              ExpressionAttributeNames={"#s": "status"},
-                              ExpressionAttributeValues={":sent": "SENT", ":now": _now()})
+            topic = os.environ["DOCTOR_NOTIFICATIONS_TOPIC_ARN"]
+            _ensure_doctor_email_subscription(sns, topic, email)
+            sns.publish(TopicArn=topic, Subject=title[:100], Message=f"{title}\n\n{message}\n\nMediSlot")
+
+        _mark_dispatch(dispatch_key, "SENT")
         _metric("NotificationsDispatched")
+        LOG.info("NOTIFICATION_SENT eventType=%s recipientType=%s userId=%s dispatchKey=%s",
+                 event_type, recipient_type, user_id, dispatch_key)
         return {"sent": True, "dispatchKey": dispatch_key}
     except Exception:
-        # Release a failed claim so SQS retry can try again. If the process dies after SNS
-        # accepts the message, the PENDING record suppresses duplicates on redelivery.
-        log_table.update_item(Key={"dispatchKey": dispatch_key}, UpdateExpression="SET #s=:failed, failedAt=:now REMOVE leaseUntil",
-                              ExpressionAttributeNames={"#s": "status"},
-                              ExpressionAttributeValues={":failed": "FAILED", ":now": _now()})
+        _mark_dispatch(dispatch_key, "FAILED")
         raise
+
+
+def _dispatch_one(event: dict):
+    detail = event.get("detail") or event
+    event_type = event.get("detail-type") or detail.get("eventType") or detail.get("notificationType")
+    patient_id = detail.get("patientId")
+    doctor_id = detail.get("doctorId")
+    appointment_id = detail.get("appointmentId")
+    if not event_type:
+        _error("INVALID_NOTIFICATION_EVENT", "event type is required")
+
+    notification_copy = {
+        "AppointmentBooked": ("Appointment booked", "A patient has booked an appointment with you."),
+        "AppointmentRescheduled": ("Appointment rescheduled", "An appointment has been rescheduled."),
+        "AppointmentCancelled": ("Appointment cancelled", "An appointment has been cancelled."),
+        "ConsultationCompleted": ("Consultation completed", "Your consultation has been marked as completed."),
+        "WaitlistOfferIssued": ("A waitlist seat is available", "A seat has opened for you. Open MediSlot to accept the offer before it expires."),
+        "WaitlistOfferExpired": ("Waitlist offer expired", "Your waitlist offer has expired. You can join the waitlist again if you still need this slot."),
+        "WaitlistOfferAccepted": ("Waitlist offer accepted", "Your waitlist offer was accepted and your appointment is confirmed."),
+        "AppointmentReminder24H": ("Appointment reminder", "Your MediSlot appointment is scheduled in 24 hours."),
+        "AppointmentReminder2H": ("Appointment reminder", "Your MediSlot appointment is scheduled in 2 hours."),
+    }
+    default_title, default_message = notification_copy.get(
+        event_type, (f"MediSlot: {event_type}", f"Your MediSlot appointment has an update: {event_type}.")
+    )
+    patient_title = str(detail.get("title") or default_title)[:100]
+    patient_message = str(detail.get("message") or default_message)
+    sns = boto3.client("sns", region_name=_region())
+    results = []
+
+    # Every configured event is a patient notification.
+    if patient_id:
+        results.append(_dispatch_recipient(event_type, detail, "patient", int(patient_id), patient_title, patient_message, sns))
+
+    # Doctors receive only appointment lifecycle events, including the completion
+    # action. They never receive waitlist or reminder messages.
+    doctor_events = {"AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled", "ConsultationCompleted"}
+    if event_type in doctor_events and doctor_id:
+        doctor = _user_email(int(doctor_id), "doctor")
+        patient_name = "the patient"
+        if patient_id:
+            patient = _user_email(int(patient_id), "patient")
+            patient_name = patient.get("name") or patient_name
+        doctor_message = (
+            f"{patient_name} has an appointment update (appointment #{appointment_id}). "
+            f"Event: {event_type}. Please open your MediSlot dashboard for details."
+        )
+        doctor_title = {
+            "AppointmentBooked": "New appointment booked",
+            "AppointmentRescheduled": "Appointment rescheduled",
+            "AppointmentCancelled": "Appointment cancelled",
+            "ConsultationCompleted": "Consultation marked completed",
+        }[event_type]
+        results.append(_dispatch_recipient(event_type, detail, "doctor", int(doctor_id), doctor_title, doctor_message, sns))
+
+    if not results:
+        _error("INVALID_NOTIFICATION_EVENT", "event has no eligible recipient")
+    return {"results": results}
 
 
 def dispatch_notification(event: dict, context=None):
@@ -755,7 +817,6 @@ def dispatch_notification(event: dict, context=None):
     if not event.get("Records"):
         return _dispatch_one(event)
     return {"batchItemFailures": failures}
-
 
 def reminder_dispatcher(event: dict, context=None):
     """Every five minutes, publish deterministic 24h and 2h reminder events from RDS."""

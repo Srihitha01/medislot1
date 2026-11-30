@@ -45,6 +45,18 @@ Parameters:
     MaxValue: 240
 
 Resources:
+  DoctorNotificationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub medislot-${Environment}-doctor-notifications
+      DisplayName: !Sub MediSlot ${Environment} doctor notifications
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
   MediSlotEventBus:
     Type: AWS::Events::EventBus
     Properties:
@@ -107,11 +119,11 @@ Resources:
                 Action: [sqs:SendMessage]
                 Resource: !GetAtt LambdaDeadLetterQueue.Arn
               - Effect: Allow
-                Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
+                Action: [sns:Publish]
                 Resource: !Ref PatientNotificationsTopicArn
               - Effect: Allow
-                Action: [sns:SetSubscriptionAttributes]
-                Resource: !Sub ${PatientNotificationsTopicArn}:*
+                Action: [sns:Publish, sns:Subscribe, sns:ListSubscriptionsByTopic]
+                Resource: !Ref DoctorNotificationsTopic
               - Effect: Allow
                 Action: [events:PutEvents]
                 Resource: !GetAtt MediSlotEventBus.Arn
@@ -181,6 +193,7 @@ Resources:
           HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
           DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
           PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
+          DOCTOR_NOTIFICATIONS_TOPIC_ARN: !Ref DoctorNotificationsTopic
           HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
           NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
 
@@ -851,7 +864,7 @@ Resources:
       State: ENABLED
       EventPattern:
         source: [medislot.appointments]
-        detail-type: [AppointmentBooked, AppointmentRescheduled, AppointmentCancelled, WaitlistOfferIssued, WaitlistOfferExpired, WaitlistOfferAccepted, AppointmentReminder24H, AppointmentReminder2H]
+        detail-type: [AppointmentBooked, AppointmentRescheduled, AppointmentCancelled, WaitlistOfferIssued, WaitlistOfferExpired, WaitlistOfferAccepted, AppointmentReminder24H, AppointmentReminder2H, ConsultationCompleted]
       Targets:
         - Id: NotificationQueueTarget
           Arn: !GetAtt NotificationQueue.Arn
