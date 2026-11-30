@@ -3604,6 +3604,10 @@ def _patient_appointments(user_id, event):
             a.slot_end_utc AS slotEndUtc,
             a.status AS status,
             a.fee_amount AS feeAmount,
+            a.slot_id AS slotId,
+            a.doctor_user_id AS doctorId,
+            a.consultation_type_id AS consultationTypeId,
+            a.reschedule_count AS rescheduleCount,
             u.name AS doctorName,
             sp.name AS specialisation,
             h.name AS hospital,
@@ -3862,6 +3866,8 @@ def _repair_slot_booked_count(slots, item, active_count, now_iso):
 
 def _public_doctor_slots(doctor_id, event):
     params = _query(event)
+    # Patients may ask for fully booked slots (includeFull=true) so the UI can offer the waitlist.
+    include_full = str(params.get("includeFull", "false")).lower() == "true"
     # Reuse the existing DynamoDB query and response shape.
     copied = dict(event)
     query = dict(params)
@@ -3905,7 +3911,7 @@ def _public_doctor_slots(doctor_id, event):
         effective_free = int(item.get("capacity", 0)) - booked - (1 if held else 0)
         item["freeSeats"] = max(0, effective_free)
         item["isBookable"] = effective_free > 0
-        if effective_free > 0:
+        if effective_free > 0 or include_full:
             visible.append(item)
     payload["items"] = visible
     payload["count"] = len(visible)
@@ -4608,4 +4614,3 @@ def lambda_handler(event, context):
     result = _lambda_handler_impl(event, context)
     _log_http_response(event or {}, context, result, started_at)
     return result
-
