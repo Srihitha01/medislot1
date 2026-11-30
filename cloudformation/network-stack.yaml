@@ -1,4 +1,3 @@
-"Network Stack"
 AWSTemplateFormatVersion: "2010-09-09"
 Description: MediSlot network foundation with private SSM access
 
