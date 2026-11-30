@@ -709,6 +709,11 @@ def _my_waitlist(user_id):
             )
 
             items.extend(result.get("Items", []))
+        items = [
+            item for item in items
+            if item.get("type") == "WAITLIST"
+            and item.get("status") in ("WAITING", "OFFERED")
+        ]
 
         return _response(
             200,
