@@ -928,6 +928,13 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule-saga
 
+              - Sid: DescribeMediSlotRescheduleExecution
+                Effect: Allow
+                Action:
+                  - states:DescribeExecution
+                Resource:
+                  - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:medislot-${Environment}-reschedule-saga:*
+
               - Sid: PublishBookingAndCancellationMetrics
                 Effect: Allow
                 Action:

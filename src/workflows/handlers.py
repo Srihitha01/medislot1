@@ -152,6 +152,31 @@ def _error(code: str, message: str):
 
 def claim_target(event: dict, context=None):
     """Atomically claim target capacity and persist its idempotency marker."""
+    # Fence delayed executions against a recovered/replaced appointment lock.
+    # Hold the row lock through the DynamoDB claim so recovery cannot race it.
+    conn = _db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT slot_id, status, reschedule_in_progress, reschedule_request_id
+                           FROM appointments WHERE appointment_id=%s AND patient_user_id=%s FOR UPDATE""",
+                        (int(event["appointmentId"]), int(event["patientId"])))
+            row = cur.fetchone()
+            if (not row or not row.get("reschedule_in_progress")
+                    or row.get("reschedule_request_id") != event["rescheduleId"]
+                    or row.get("status") not in ("booked", "confirmed")
+                    or row.get("slot_id") != event["originalSlotId"]):
+                _error("RESCHEDULE_LOCK_LOST", "Reschedule no longer owns the original appointment")
+            result = _claim_target_owned(event)
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _claim_target_owned(event: dict):
     slot_id, rid = str(event["targetSlotId"]), str(event["rescheduleId"])
     marker = f"RESCHEDULE#{rid}#TARGET_CLAIMED"
     idem = _table("IDEMPOTENCY_TABLE")

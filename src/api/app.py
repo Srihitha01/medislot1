@@ -3788,7 +3788,8 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                            consultation_type_id, slot_id, slot_start_utc,
                            slot_end_utc, status, reschedule_count,
                            last_reschedule_id, reschedule_in_progress,
-                           reschedule_request_id
+                           reschedule_request_id,
+                           TIMESTAMPDIFF(SECOND, updated_at, CURRENT_TIMESTAMP(3)) AS reschedule_lock_age
                     FROM appointments
                     WHERE appointment_id = %s
                       AND patient_user_id = %s
@@ -3847,8 +3848,49 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                 locked = bool(appointment.get("reschedule_in_progress"))
                 existing_request_id = appointment.get("reschedule_request_id")
                 if locked and existing_request_id != reschedule_id:
-                    conn.rollback()
-                    return _response(409, {"message": "Another reschedule request is already processing for this appointment"})
+                    # Wait beyond the router invocation lifetime and fail closed
+                    # unless AWS confirms that the old execution is absent.
+                    age = appointment.get("reschedule_lock_age")
+                    recoverable = False
+                    if (age is not None and age >= 300 and existing_request_id
+                            and re.fullmatch(r"[a-f0-9]{40}", existing_request_id)):
+                        old_arn = (state_machine_arn.replace(":stateMachine:", ":execution:", 1)
+                                   + ":reschedule-" + existing_request_id)
+                        try:
+                            _aws_client("stepfunctions", config=Config(
+                                connect_timeout=2, read_timeout=3,
+                                retries={"total_max_attempts": 1},
+                            )).describe_execution(executionArn=old_arn)
+                        except ClientError as exc:
+                            if exc.response.get("Error", {}).get("Code") == "ExecutionDoesNotExist":
+                                # A missing execution alone is insufficient if a
+                                # target claim was already recorded.
+                                marker = _table("IDEMPOTENCY_TABLE").get_item(
+                                    Key={"idemKey": f"RESCHEDULE#{existing_request_id}#TARGET_CLAIMED"},
+                                    ConsistentRead=True,
+                                ).get("Item")
+                                recoverable = not marker and appointment.get("last_reschedule_id") != existing_request_id
+                            else:
+                                logger.warning("RESCHEDULE_RECOVERY_LOOKUP_FAILED appointmentId=%s", appointment_id)
+                        except BotoCoreError:
+                            logger.warning("RESCHEDULE_RECOVERY_LOOKUP_UNAVAILABLE appointmentId=%s", appointment_id)
+                    if not recoverable:
+                        conn.rollback()
+                        return _response(409, {"message": "Another reschedule request is already processing for this appointment"})
+                    # The row is locked FOR UPDATE; the workflow claim task
+                    # also checks ownership under that same row lock.
+                    cur.execute(
+                        """UPDATE appointments SET reschedule_in_progress = 0,
+                           reschedule_request_id = NULL
+                           WHERE appointment_id = %s AND patient_user_id = %s
+                           AND reschedule_request_id = %s""",
+                        (int(appointment_id), int(user_id), existing_request_id),
+                    )
+                    if cur.rowcount != 1:
+                        conn.rollback()
+                        return _response(409, {"message": "Appointment changed; refresh and try again"})
+                    locked = False
+                    logger.info("RESCHEDULE_STALE_LOCK_RECOVERED appointmentId=%s", appointment_id)
 
                 if not locked:
                     cur.execute(
@@ -3894,7 +3936,9 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
         # Standard Step Functions StartExecution is idempotent for the same
         # execution name and identical input while the execution is running.
         try:
-            response = _aws_client("stepfunctions").start_execution(
+            response = _aws_client("stepfunctions", config=Config(
+                connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 1},
+            )).start_execution(
                 stateMachineArn=state_machine_arn,
                 name=execution_name,
                 input=json.dumps(payload, default=_json_default, separators=(",", ":")),
@@ -3936,30 +3980,9 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                     })
 
                 if execution_status in {"FAILED", "TIMED_OUT", "ABORTED"}:
-                    conn = _db_connection()
-                    try:
-                        with conn.cursor() as cur:
-                            cur.execute(
-                                """
-                                UPDATE appointments
-                                SET reschedule_in_progress = 0,
-                                    reschedule_request_id = NULL,
-                                    updated_at = CURRENT_TIMESTAMP(3)
-                                WHERE appointment_id = %s
-                                  AND patient_user_id = %s
-                                  AND reschedule_request_id = %s
-                                  AND slot_id = %s
-                                """,
-                                (int(appointment_id), int(user_id), reschedule_id, payload["originalSlotId"]),
-                            )
-                        conn.commit()
-                    except Exception:
-                        conn.rollback()
-                        logger.exception("RESCHEDULE_TERMINAL_LOCK_RELEASE_FAILED appointmentId=%s", appointment_id)
-                    finally:
-                        conn.close()
+                    # A terminal failure does not prove compensation completed.
                     return _response(409, {
-                        "message": "The previous reschedule attempt failed and was compensated. Refresh your appointments and start a new request.",
+                        "message": "The previous reschedule attempt ended. Refresh your appointments; unresolved compensation requires support.",
                         "appointmentId": int(appointment_id),
                         "executionName": execution_name,
                         "status": execution_status,
@@ -3972,6 +3995,11 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                     "executionName": execution_name,
                     "status": execution_status,
                 })
+
+            if error_code not in {"AccessDeniedException", "AccessDenied", "StateMachineDoesNotExist",
+                                  "InvalidArn", "InvalidName", "InvalidExecutionInput", "ValidationException"}:
+                logger.warning("RESCHEDULE_START_UNCERTAIN code=%s appointmentId=%s", error_code, appointment_id)
+                return _response(503, {"message": "Reschedule start could not be confirmed. Please refresh and retry later."})
 
             # These are definitive service rejections (for example, missing
             # permission or state machine). Release the lock so a corrected
