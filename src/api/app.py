@@ -13,7 +13,6 @@ import logging
 import os
 import re
 import time
-from urllib.parse import unquote
 from datetime import (
     date,
     datetime,
@@ -2343,24 +2342,15 @@ def _doctor_update_appointment_outcome(doctor_id, appointment_id, event):
             "Please contact the clinic if you believe this is incorrect."
         )
 
-    if requested_status == "completed":
-        # The appointment status is committed before publishing. The notification
-        # consumer sends the patient and doctor emails and persists the patient inbox item.
-        _publish_medislot_event("ConsultationCompleted", {
-            "appointmentId": int(appointment_id),
-            "patientId": int(patient_id),
-            "doctorId": int(doctor_id),
-        })
-    else:
-        # Preserve the existing no-show notification behavior; no doctor email is sent.
-        _notify_patient(
-            patient_id,
-            int(appointment_id),
-            notification_type,
-            title,
-            message,
-            patient_email,
-        )
+    # Keep the project's existing in-app + SNS notification path.
+    _notify_patient(
+        patient_id,
+        int(appointment_id),
+        notification_type,
+        title,
+        message,
+        patient_email,
+    )
 
     return _response(
         200,
@@ -2993,22 +2983,19 @@ def _cancel_doctor_slot(slot_id, doctor_id):
             return _response(403, {"message": "You can only cancel your own slot"})
         if current.get("status") == "CANCELLED":
             return _response(200, {"message": "Slot is already cancelled", "slotId": slot_id, "cancelledAppointments": 0})
-        current_status = str(current.get("status", "")).upper()
-        if current_status in {"OPEN", "FULL"}:
-            # FULL slots are cancellable too: transition them to CANCELLING
-            # atomically so no new reservation can race with the cancellation.
+        if current.get("status") == "OPEN":
             slots.update_item(
                 Key={"slotId": slot_id},
                 UpdateExpression="SET #st=:cancelling, pendingReservations=if_not_exists(pendingReservations,:zero), updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
-                ConditionExpression="#st=:current AND doctorId=:doctor",
+                ConditionExpression="#st=:open AND doctorId=:doctor",
                 ExpressionAttributeNames={"#st": "status", "#v": "version"},
                 ExpressionAttributeValues={
-                    ":cancelling": "CANCELLING", ":current": current_status, ":now": now_iso,
+                    ":cancelling": "CANCELLING", ":open": "OPEN", ":now": now_iso,
                     ":zero": 0, ":one": 1, ":doctor": str(doctor_id),
                 },
             )
-        elif current_status != "CANCELLING":
-            return _response(409, {"message": f"Slot cannot be cancelled from status {current_status}"})
+        elif current.get("status") != "CANCELLING":
+            return _response(409, {"message": f"Slot cannot be cancelled from status {current.get('status')}"})
 
         deadline = time.monotonic() + float(os.environ.get("SLOT_CANCELLATION_DRAIN_SECONDS", "20"))
         while True:
@@ -3050,20 +3037,19 @@ def _cancel_doctor_slot(slot_id, doctor_id):
             if any(row["slot_start_utc"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) for row in appointments):
                 conn.rollback()
                 try:
-                    restored_status = "FULL" if int(latest.get("bookedCount", 0)) >= int(latest.get("capacity", 0) or 0) else "OPEN"
                     slots.update_item(
                         Key={"slotId": slot_id},
-                        UpdateExpression="SET #st=:restored, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
+                        UpdateExpression="SET #st=:open, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
                         ConditionExpression="#st=:cancelling AND pendingReservations=:zero",
                         ExpressionAttributeNames={"#st": "status", "#v": "version"},
                         ExpressionAttributeValues={
-                            ":restored": restored_status, ":cancelling": "CANCELLING",
+                            ":open": "OPEN", ":cancelling": "CANCELLING",
                             ":now": datetime.now(timezone.utc).isoformat(), ":zero": 0, ":one": 1,
                         },
                     )
                 except Exception:
                     logger.exception("Unable to restore slot after started-appointment cancellation rejection slotId=%s", slot_id)
-                return _response(409, {"message": "A slot containing a started appointment cannot be cancelled", "slotStatus": restored_status})
+                return _response(409, {"message": "A slot containing a started appointment cannot be cancelled", "slotStatus": "OPEN"})
             for row in appointments:
                 aid, pid = int(row["appointment_id"]), int(row["patient_user_id"])
                 fee = Decimal(str(row["fee_amount"]))
@@ -4069,16 +4055,7 @@ def _lambda_handler_impl(event, context):
         if method == "POST" and doctor_slot_cancel:
             if role != "doctor":
                 return _response(403, {"message": "Only doctors can cancel their own slots"})
-
-            # API Gateway can pass a path component with URL-escaped characters.
-            # Slot IDs contain reserved characters such as '#', ':' and '+'.
-            # Decode the captured component once before using it as the DynamoDB key.
-            try:
-                slot_id = unquote(doctor_slot_cancel.group(1), errors="strict")
-            except (UnicodeDecodeError, ValueError):
-                return _response(400, {"message": "Invalid URL encoding in slotId"})
-
-            return _cancel_doctor_slot(slot_id, user_id)
+            return _cancel_doctor_slot(doctor_slot_cancel.group(1), user_id)
 
         # Doctor refund ledger
         if path == "/doctors/me/refunds" and role == "doctor" and method == "GET":
