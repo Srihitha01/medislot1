@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Description: MediSlot network foundation with private SSM access and shared AWS service connectivity.
+Description: "MediSlot network foundation with private SSM access and shared AWS service connectivity.""
 
 Parameters:
   Environment:
