@@ -3713,6 +3713,292 @@ def _patient_appointments(user_id, event):
         conn.close()
 
 
+def _reschedule_appointment(appointment_id, event, user_id, role):
+    """Start the existing Step Functions reschedule saga for the authenticated patient.
+
+    The API owns validation and the short-lived RDS lock. The saga owns the
+    cross-store seat claim, appointment move, original-seat release and
+    compensation. The appointment row is not moved by this API handler.
+    """
+    if role != "patient":
+        return _response(403, {"message": "Only patients can reschedule appointments"})
+
+    raw_key = _header(event, "Idempotency-Key")
+    if not raw_key or len(raw_key) > 200 or not re.fullmatch(r"[A-Za-z0-9._:-]+", raw_key):
+        return _response(400, {
+            "message": "A valid Idempotency-Key header (1-200 letters, numbers, dot, underscore, colon or hyphen) is required"
+        })
+
+    try:
+        data = _body(event)
+        target_slot_id = data.get("targetSlotId")
+        if not isinstance(target_slot_id, str) or not target_slot_id.strip():
+            return _response(400, {"message": "targetSlotId is required"})
+        target_slot_id = target_slot_id.strip()
+
+        state_machine_arn = os.environ.get("RESCHEDULE_STATE_MACHINE_ARN")
+        if not state_machine_arn:
+            logger.error("RESCHEDULE_CONFIGURATION_ERROR missing RESCHEDULE_STATE_MACHINE_ARN")
+            return _response(503, {"message": "Rescheduling is temporarily unavailable"})
+
+        # Include all request identity dimensions so the same client key cannot
+        # accidentally identify a different appointment or target slot.
+        identity = f"{user_id}:{appointment_id}:{target_slot_id}:{raw_key}"
+        reschedule_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:40]
+        execution_name = f"reschedule-{reschedule_id}"
+
+        # Read the selected slot consistently. The Step Functions claim task
+        # performs the authoritative atomic capacity check after this precheck.
+        target = _table("SLOTS_TABLE").get_item(
+            Key={"slotId": target_slot_id},
+            ConsistentRead=True,
+        ).get("Item")
+        if not target or target.get("status") not in {"OPEN", "FULL"}:
+            return _response(404, {"message": "Selected target slot was not found or is not available"})
+        if target.get("status") == "FULL":
+            return _response(409, {"message": "Selected target slot is full"})
+        if target.get("heldOfferId") and int(target.get("holdExpiresAt", 0)) > int(time.time()):
+            return _response(409, {"message": "Selected target slot is temporarily held for a waitlist offer"})
+
+        target_start = _iso_utc(target.get("startUtc"))
+        target_end = _iso_utc(target.get("endUtc"))
+        target_start_dt = datetime.fromisoformat(target_start.replace("Z", "+00:00"))
+        if target_start_dt <= datetime.now(timezone.utc):
+            return _response(400, {"message": "Selected target slot must be in the future"})
+
+        conn = _db_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT appointment_id, patient_user_id, doctor_user_id,
+                           consultation_type_id, slot_id, slot_start_utc,
+                           slot_end_utc, status, reschedule_count,
+                           last_reschedule_id, reschedule_in_progress,
+                           reschedule_request_id
+                    FROM appointments
+                    WHERE appointment_id = %s
+                      AND patient_user_id = %s
+                    FOR UPDATE
+                    """,
+                    (int(appointment_id), int(user_id)),
+                )
+                appointment = cur.fetchone()
+                if not appointment:
+                    conn.rollback()
+                    return _response(404, {"message": "Appointment not found for this patient"})
+
+                # A retry of the same request may arrive while the execution is
+                # running, or after it has already completed.
+                if (
+                    appointment.get("slot_id") == target_slot_id
+                    and appointment.get("last_reschedule_id") == reschedule_id
+                ):
+                    conn.commit()
+                    return _response(200, {
+                        "message": "Appointment has already been rescheduled to the selected slot",
+                        "appointmentId": int(appointment_id),
+                        "targetSlotId": target_slot_id,
+                        "status": "SUCCEEDED",
+                    })
+
+                if appointment.get("status") not in {"booked", "confirmed"}:
+                    conn.rollback()
+                    return _response(409, {"message": "Only upcoming booked or confirmed appointments can be rescheduled"})
+
+                current_start = appointment.get("slot_start_utc")
+                if current_start is None:
+                    conn.rollback()
+                    return _response(409, {"message": "Appointment has no valid scheduled start time"})
+                if current_start.tzinfo is None:
+                    current_start = current_start.replace(tzinfo=timezone.utc)
+                if current_start <= datetime.now(timezone.utc) + timedelta(hours=6):
+                    conn.rollback()
+                    return _response(409, {"message": "Rescheduling is allowed only more than six hours before the appointment"})
+
+                used = int(appointment.get("reschedule_count") or 0)
+                if used >= 2:
+                    conn.rollback()
+                    return _response(409, {"message": "Maximum reschedule limit reached (2)"})
+
+                if str(appointment.get("doctor_user_id")) != str(target.get("doctorId")):
+                    conn.rollback()
+                    return _response(400, {"message": "Target slot must belong to the same doctor"})
+                if str(appointment.get("consultation_type_id")) != str(target.get("consultationTypeId")):
+                    conn.rollback()
+                    return _response(400, {"message": "Target slot must use the same consultation type"})
+                if str(appointment.get("slot_id")) == target_slot_id:
+                    conn.rollback()
+                    return _response(400, {"message": "Choose a different slot from the current appointment"})
+
+                locked = bool(appointment.get("reschedule_in_progress"))
+                existing_request_id = appointment.get("reschedule_request_id")
+                if locked and existing_request_id != reschedule_id:
+                    conn.rollback()
+                    return _response(409, {"message": "Another reschedule request is already processing for this appointment"})
+
+                if not locked:
+                    cur.execute(
+                        """
+                        UPDATE appointments
+                        SET reschedule_in_progress = 1,
+                            reschedule_request_id = %s,
+                            updated_at = CURRENT_TIMESTAMP(3)
+                        WHERE appointment_id = %s
+                          AND patient_user_id = %s
+                          AND slot_id = %s
+                          AND status IN ('booked', 'confirmed')
+                          AND reschedule_count < 2
+                          AND COALESCE(reschedule_in_progress, 0) = 0
+                        """,
+                        (reschedule_id, int(appointment_id), int(user_id), appointment["slot_id"]),
+                    )
+                    if cur.rowcount != 1:
+                        conn.rollback()
+                        return _response(409, {"message": "Appointment changed or another reschedule request started; refresh and try again"})
+
+                payload = {
+                    "rescheduleId": reschedule_id,
+                    "appointmentId": int(appointment["appointment_id"]),
+                    "patientId": int(appointment["patient_user_id"]),
+                    "doctorId": int(appointment["doctor_user_id"]),
+                    "originalSlotId": str(appointment["slot_id"]),
+                    "targetSlotId": target_slot_id,
+                    "originalStartUtc": _utc_z(appointment["slot_start_utc"]),
+                    "originalEndUtc": _utc_z(appointment["slot_end_utc"]),
+                    "targetStartUtc": target_start,
+                    "targetEndUtc": target_end,
+                    "rescheduleCount": used + 1,
+                    "originalLastRescheduleId": appointment.get("last_reschedule_id"),
+                }
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+        # Standard Step Functions StartExecution is idempotent for the same
+        # execution name and identical input while the execution is running.
+        try:
+            response = _aws_client("stepfunctions").start_execution(
+                stateMachineArn=state_machine_arn,
+                name=execution_name,
+                input=json.dumps(payload, default=_json_default, separators=(",", ":")),
+            )
+            return _response(202, {
+                "message": "Reschedule started. Your appointment will update when the workflow completes.",
+                "appointmentId": int(appointment_id),
+                "targetSlotId": target_slot_id,
+                "executionArn": response.get("executionArn"),
+                "executionName": execution_name,
+                "status": "RUNNING",
+            })
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code", "")
+            if error_code == "ExecutionAlreadyExists":
+                # A retry may reach an execution that is still running or has
+                # already reached a terminal state. Inspect it so we never
+                # leave a newly acquired RDS lock behind a closed execution.
+                execution_arn = (
+                    state_machine_arn.replace(":stateMachine:", ":execution:", 1)
+                    + ":"
+                    + execution_name
+                )
+                try:
+                    execution = _aws_client("stepfunctions").describe_execution(
+                        executionArn=execution_arn
+                    )
+                    execution_status = execution.get("status", "UNKNOWN")
+                except ClientError:
+                    execution_status = "UNKNOWN"
+
+                if execution_status == "SUCCEEDED":
+                    return _response(200, {
+                        "message": "Appointment reschedule has completed",
+                        "appointmentId": int(appointment_id),
+                        "targetSlotId": target_slot_id,
+                        "executionName": execution_name,
+                        "status": "SUCCEEDED",
+                    })
+
+                if execution_status in {"FAILED", "TIMED_OUT", "ABORTED"}:
+                    conn = _db_connection()
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                """
+                                UPDATE appointments
+                                SET reschedule_in_progress = 0,
+                                    reschedule_request_id = NULL,
+                                    updated_at = CURRENT_TIMESTAMP(3)
+                                WHERE appointment_id = %s
+                                  AND patient_user_id = %s
+                                  AND reschedule_request_id = %s
+                                  AND slot_id = %s
+                                """,
+                                (int(appointment_id), int(user_id), reschedule_id, payload["originalSlotId"]),
+                            )
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        logger.exception("RESCHEDULE_TERMINAL_LOCK_RELEASE_FAILED appointmentId=%s", appointment_id)
+                    finally:
+                        conn.close()
+                    return _response(409, {
+                        "message": "The previous reschedule attempt failed and was compensated. Refresh your appointments and start a new request.",
+                        "appointmentId": int(appointment_id),
+                        "executionName": execution_name,
+                        "status": execution_status,
+                    })
+
+                return _response(202, {
+                    "message": "This reschedule request is already running. Refresh your appointments shortly.",
+                    "appointmentId": int(appointment_id),
+                    "targetSlotId": target_slot_id,
+                    "executionName": execution_name,
+                    "status": execution_status,
+                })
+
+            # These are definitive service rejections (for example, missing
+            # permission or state machine). Release the lock so a corrected
+            # deployment can retry. Do not clear it on transport errors,
+            # because StartExecution may have reached AWS despite a timeout.
+            conn = _db_connection()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE appointments
+                        SET reschedule_in_progress = 0,
+                            reschedule_request_id = NULL,
+                            updated_at = CURRENT_TIMESTAMP(3)
+                        WHERE appointment_id = %s
+                          AND patient_user_id = %s
+                          AND reschedule_request_id = %s
+                          AND slot_id = %s
+                        """,
+                        (int(appointment_id), int(user_id), reschedule_id, payload["originalSlotId"]),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                logger.exception("RESCHEDULE_LOCK_RELEASE_FAILED appointmentId=%s", appointment_id)
+            finally:
+                conn.close()
+            logger.exception("RESCHEDULE_START_EXECUTION_FAILED code=%s appointmentId=%s", error_code, appointment_id)
+            return _response(503, {"message": "Unable to start the reschedule workflow. Please try again."})
+
+    except (ValueError, TypeError, KeyError) as exc:
+        return _response(400, {"message": str(exc)})
+    except (BotoCoreError, ClientError, pymysql.MySQLError, RuntimeError):
+        logger.exception("RESCHEDULE_REQUEST_FAILED appointmentId=%s", appointment_id)
+        return _response(500, {"message": "Reschedule request could not be completed"})
+    except Exception:
+        logger.exception("RESCHEDULE_UNEXPECTED_ERROR appointmentId=%s", appointment_id)
+        return _response(500, {"message": "Reschedule request could not be completed"})
+
+
 _APPOINTMENT_DETAIL_SELECT = (
     "SELECT a.appointment_id AS appointmentId, a.patient_user_id AS patientId, "
     "a.doctor_user_id AS doctorId, a.slot_id AS slotId, "
@@ -4259,6 +4545,18 @@ def _lambda_handler_impl(event, context):
 
         if method == "GET" and match:
             return _get_slot(match.group(1))
+
+        # Patient appointment reschedule (Step Functions saga)
+        reschedule_match = re.fullmatch(r"/appointments/([1-9][0-9]{0,19})", path)
+        if method == "PATCH" and reschedule_match:
+            if role != "patient":
+                return _response(403, {"message": "Only patients can reschedule appointments"})
+            return _reschedule_appointment(
+                int(reschedule_match.group(1)),
+                event,
+                user_id,
+                role,
+            )
 
         # Patient appointment booking
         if method == "POST" and path == "/appointments":
