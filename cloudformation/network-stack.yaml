@@ -327,6 +327,27 @@ Resources:
         - Key: Name
           Value: !Sub medislot-${Environment}-sns-endpoint
 
+  # Private connectivity for the application Lambda's reschedule saga.
+  StepFunctionsInterfaceEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref MediSlotVPC
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.states
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+      SecurityGroupIds:
+        - !Ref AwsServicesEndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub medislot-${Environment}-stepfunctions-endpoint
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
   # Dedicated destination for S3 server access logs.
   # This bucket intentionally does not log to itself.
   AccessLogsBucket:
@@ -511,3 +532,9 @@ Outputs:
     Value: !Ref SNSInterfaceEndpoint
     Export:
       Name: !Sub medislot-${Environment}-SNSInterfaceEndpointId
+
+  StepFunctionsInterfaceEndpointId:
+    Description: Private Step Functions interface endpoint ID
+    Value: !Ref StepFunctionsInterfaceEndpoint
+    Export:
+      Name: !Sub medislot-${Environment}-StepFunctionsInterfaceEndpointId
