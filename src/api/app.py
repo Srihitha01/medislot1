@@ -2704,7 +2704,53 @@ def _calculate_refund(fee_amount, slot_start_utc, now_utc=None, policy=None):
     return tier, percent, refund, hours
 
 
-def _book_appointment(event, user_id, role):
+def _accept_waitlist_offer(offer_id, event, user_id, role):
+    if role != "patient":
+        return _response(403, {"message": "Only patients can accept offers"})
+    offer = _table("HOLD_OFFERS_TABLE").get_item(Key={"offerId": offer_id}, ConsistentRead=True).get("Item")
+    if not offer or str(offer.get("patientId")) != str(user_id):
+        return _response(404, {"message": "Offer not found"})
+    return _book_appointment(event, user_id, role, offer=offer)
+
+
+def _offer_update(table, key, update, condition, values, names=None):
+    action = {"TableName": os.environ[table], "Key": _av_map(key),
+              "UpdateExpression": update, "ConditionExpression": condition,
+              "ExpressionAttributeValues": _av_map(values)}
+    if names:
+        action["ExpressionAttributeNames"] = names
+    return {"Update": action}
+
+
+def _claim_waitlist_offer(offer, patient_id, now):
+    oid, sid = offer["offerId"], offer["slotId"]
+    epoch = int(time.time())
+    _dynamodb_client().transact_write_items(TransactItems=[
+        _offer_update("SLOTS_TABLE", {"slotId": sid},
+            "SET bookedCount=bookedCount+:one, pendingReservations=if_not_exists(pendingReservations,:zero)+:one, #v=if_not_exists(#v,:zero)+:one, updatedAt=:now REMOVE heldOfferId, heldBucket, holdExpiresAt",
+            "#s=:open AND bookedCount<#cap AND startUtc>:now AND heldOfferId=:oid AND holdExpiresAt>:epoch",
+            {":one":1,":zero":0,":now":now,":open":"OPEN",":oid":oid,":epoch":epoch}, {"#s":"status","#cap":"capacity","#v":"version"}),
+        _offer_update("HOLD_OFFERS_TABLE", {"offerId":oid}, "SET #s=:accepted REMOVE activeBucket",
+            "#s=:active AND patientId=:pid AND expiresAt>:epoch", {":accepted":"ACCEPTED",":active":"ACTIVE",":pid":patient_id,":epoch":epoch}, {"#s":"status"}),
+        _offer_update("WAITLIST_TABLE", {"slotId":sid,"waitlistKey":offer["waitlistKey"]}, "SET #s=:accepted",
+            "#s=:offered AND offerId=:oid AND patientId=:pid", {":accepted":"ACCEPTED",":offered":"OFFERED",":oid":oid,":pid":patient_id}, {"#s":"status"}),
+        _offer_update("WAITLIST_COUNTERS_TABLE", {"patientId":patient_id}, "SET waitlistCount=waitlistCount-:one", "waitlistCount>=:one", {":one":1})])
+
+
+def _restore_waitlist_offer(offer, patient_id, now):
+    oid, sid = offer["offerId"], offer["slotId"]
+    try:
+        _dynamodb_client().transact_write_items(TransactItems=[
+            _offer_update("SLOTS_TABLE", {"slotId":sid}, "SET bookedCount=bookedCount-:one, pendingReservations=pendingReservations-:one, #v=if_not_exists(#v,:zero)+:one, updatedAt=:now, heldOfferId=:oid, heldBucket=:active, holdExpiresAt=:expiry",
+                "bookedCount>=:one AND pendingReservations>=:one AND attribute_not_exists(heldOfferId)", {":one":1,":zero":0,":now":now,":oid":oid,":active":"ACTIVE",":expiry":int(offer["expiresAt"])}, {"#v":"version"}),
+            _offer_update("HOLD_OFFERS_TABLE", {"offerId":oid}, "SET #s=:active, activeBucket=:active", "#s=:accepted", {":active":"ACTIVE",":accepted":"ACCEPTED"}, {"#s":"status"}),
+            _offer_update("WAITLIST_TABLE", {"slotId":sid,"waitlistKey":offer["waitlistKey"]}, "SET #s=:offered", "#s=:accepted AND offerId=:oid", {":offered":"OFFERED",":accepted":"ACCEPTED",":oid":oid}, {"#s":"status"}),
+            _offer_update("WAITLIST_COUNTERS_TABLE", {"patientId":patient_id}, "SET waitlistCount=waitlistCount+:one", "attribute_exists(patientId)", {":one":1})])
+    except Exception:
+        logger.exception("WAITLIST_ACCEPT_COMPENSATION_FAILED offerId=%s", oid)
+
+
+def _book_appointment(event, user_id, role, offer=None):
     """Book a slot with DynamoDB capacity protection and request idempotency.
 
     The idempotency table's partition key is `idemKey`; TTL is `expiresAt`.
@@ -2714,18 +2760,18 @@ def _book_appointment(event, user_id, role):
         return _response(403, {"message": "Only patients can book appointments"})
 
     data = _body(event)
-    slot_id = data.get("slotId")
+    slot_id = offer["slotId"] if offer else data.get("slotId")
     if not isinstance(slot_id, str) or not slot_id.strip():
         return _response(400, {"message": "slotId is required"})
     slot_id = slot_id.strip()
 
-    client_key = _header(event, "Idempotency-Key")
+    client_key = "offer:" + hashlib.sha256(offer["offerId"].encode()).hexdigest() if offer else _header(event, "Idempotency-Key")
     if not client_key or len(client_key) > 200:
         return _response(400, {"message": "A valid Idempotency-Key header (1-200 characters) is required"})
 
     patient_id = str(user_id)
     request_hash = hashlib.sha256(
-        json.dumps({"patientId": patient_id, "slotId": slot_id}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps({"patientId": patient_id, "slotId": slot_id, **({"offerId": offer["offerId"]} if offer else {})}, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     idem_key = hashlib.sha256(f"{patient_id}:{client_key}".encode("utf-8")).hexdigest()
     idem_table = _table("IDEMPOTENCY_TABLE")
@@ -2814,55 +2860,60 @@ def _book_appointment(event, user_id, role):
         # OCC on the slot item. Every competing writer must present the version
         # it observed; successful writes increment it atomically. The bounded
         # retry loop re-reads strongly consistently and never serialises callers.
-        max_attempts = int(os.environ.get("BOOKING_MAX_ATTEMPTS", "5"))
-        retries = 0
-        updated = None
-        for attempt in range(max_attempts):
-            current = slots.get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item")
-            if not current:
-                raise ValueError("Slot does not exist")
-            current_version = int(current.get("version", 0))
-            waiting = _waiting_seats(slot_id)
-            if int(current.get("capacity", 0)) - int(current.get("bookedCount", 0)) <= waiting:
-                conn.rollback()
-                _delete_idempotency_record(idem_table, idem_key)
-                return _response(409, {"message": "Available seats are reserved for the waitlist"})
-            try:
-                updated = slots.update_item(
-                    Key={"slotId": slot_id},
-                    UpdateExpression=("SET bookedCount = if_not_exists(bookedCount, :zero) + :one, "
-                                      "pendingReservations = if_not_exists(pendingReservations, :zero) + :one, "
-                                      "#ver = :next, updatedAt = :now"),
-                    ConditionExpression=(
-                        "attribute_exists(slotId) AND #st = :open "
-                        "AND bookedCount < #cap AND startUtc > :now "
-                        "AND (attribute_not_exists(heldOfferId) OR holdExpiresAt <= :epoch) "
-                        "AND (attribute_not_exists(#ver) OR #ver = :expected)"
-                    ),
-                    ExpressionAttributeNames={"#st": "status", "#ver": "version", "#cap": "capacity"},
-                    ExpressionAttributeValues={
-                        ":zero": 0, ":one": 1, ":now": now, ":open": "OPEN", ":epoch": int(time.time()),
-                        ":expected": current_version, ":next": current_version + 1,
-                    },
-                    ReturnValues="ALL_NEW",
-                )["Attributes"]
-                reserved = True
-                break
-            except ClientError as conflict:
-                if conflict.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-                    raise
-                _put_booking_conditional_conflict_metric()
-                latest = slots.get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item")
-                if not latest or latest.get("status") != "OPEN" or int(latest.get("bookedCount", 0)) >= int(latest.get("capacity", 0)) or str(latest.get("startUtc", "")) <= now:
-                    _put_booking_retry_metric(retries)
-                    raise
-                if attempt == max_attempts - 1:
-                    _put_booking_retry_metric(retries)
-                    raise
-                retries += 1
-                logger.warning("BOOKING_OCC_CONFLICT slotId=%s attempt=%s retry=%s", slot_id, attempt + 1, retries)
-                time.sleep(min(0.025 * (2 ** attempt), 0.25) + (0.005 * (attempt + 1)))
-        _put_booking_retry_metric(retries)
+        if offer:
+            _claim_waitlist_offer(offer, patient_id, now)
+            reserved = True
+            updated = initial_slot
+        else:
+            max_attempts = int(os.environ.get("BOOKING_MAX_ATTEMPTS", "5"))
+            retries = 0
+            updated = None
+            for attempt in range(max_attempts):
+                current = slots.get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item")
+                if not current:
+                    raise ValueError("Slot does not exist")
+                current_version = int(current.get("version", 0))
+                waiting = _waiting_seats(slot_id)
+                if int(current.get("capacity", 0)) - int(current.get("bookedCount", 0)) <= waiting:
+                    conn.rollback()
+                    _delete_idempotency_record(idem_table, idem_key)
+                    return _response(409, {"message": "Available seats are reserved for the waitlist"})
+                try:
+                    updated = slots.update_item(
+                        Key={"slotId": slot_id},
+                        UpdateExpression=("SET bookedCount = if_not_exists(bookedCount, :zero) + :one, "
+                                          "pendingReservations = if_not_exists(pendingReservations, :zero) + :one, "
+                                          "#ver = :next, updatedAt = :now"),
+                        ConditionExpression=(
+                            "attribute_exists(slotId) AND #st = :open "
+                            "AND bookedCount < #cap AND startUtc > :now "
+                            "AND (attribute_not_exists(heldOfferId) OR holdExpiresAt <= :epoch) "
+                            "AND (attribute_not_exists(#ver) OR #ver = :expected)"
+                        ),
+                        ExpressionAttributeNames={"#st": "status", "#ver": "version", "#cap": "capacity"},
+                        ExpressionAttributeValues={
+                            ":zero": 0, ":one": 1, ":now": now, ":open": "OPEN", ":epoch": int(time.time()),
+                            ":expected": current_version, ":next": current_version + 1,
+                        },
+                        ReturnValues="ALL_NEW",
+                    )["Attributes"]
+                    reserved = True
+                    break
+                except ClientError as conflict:
+                    if conflict.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                        raise
+                    _put_booking_conditional_conflict_metric()
+                    latest = slots.get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item")
+                    if not latest or latest.get("status") != "OPEN" or int(latest.get("bookedCount", 0)) >= int(latest.get("capacity", 0)) or str(latest.get("startUtc", "")) <= now:
+                        _put_booking_retry_metric(retries)
+                        raise
+                    if attempt == max_attempts - 1:
+                        _put_booking_retry_metric(retries)
+                        raise
+                    retries += 1
+                    logger.warning("BOOKING_OCC_CONFLICT slotId=%s attempt=%s retry=%s", slot_id, attempt + 1, retries)
+                    time.sleep(min(0.025 * (2 ** attempt), 0.25) + (0.005 * (attempt + 1)))
+            _put_booking_retry_metric(retries)
 
         consultation_id = str(updated.get("consultationTypeId", ""))
         if not re.fullmatch(r"[1-9][0-9]{0,19}", consultation_id):
@@ -2903,18 +2954,25 @@ def _book_appointment(event, user_id, role):
             cur.execute("SELECT email FROM users WHERE user_id=%s AND role='patient'", (int(patient_id),))
             patient_record = cur.fetchone() or {}
             patient_email = patient_record.get("email")
+            if offer:
+                payload = {"appointmentId": appointment_id, "patientId": int(patient_id),
+                           "doctorId": int(updated["doctorId"]), "slotId": slot_id,
+                           "offerId": offer["offerId"], "feeAmount": str(consultation["fee_amount"])}
+                cur.execute("INSERT INTO event_outbox (event_type,event_key,payload_json,status) VALUES (%s,%s,%s,'PENDING')",
+                            ("WaitlistOfferAccepted", "WaitlistOfferAccepted#" + str(appointment_id), json.dumps(payload)))
         conn.commit()
         committed = True
         _finish_slot_reservation(slots, slot_id, now)
         # Centralized EventBridge -> SQS -> notification Lambda -> SNS owns
         # the patient inbox record and email delivery. Avoid duplicate direct sends.
-        _publish_medislot_event("AppointmentBooked", {
-            "appointmentId": appointment_id,
-            "patientId": int(patient_id),
-            "doctorId": int(updated["doctorId"]),
-            "slotId": slot_id,
-            "feeAmount": str(consultation["fee_amount"]),
-        })
+        if not offer:
+            _publish_medislot_event("AppointmentBooked", {
+                "appointmentId": appointment_id,
+                "patientId": int(patient_id),
+                "doctorId": int(updated["doctorId"]),
+                "slotId": slot_id,
+                "feeAmount": str(consultation["fee_amount"]),
+            })
 
         response_body = {
             "message": "Appointment booked successfully",
@@ -2949,7 +3007,7 @@ def _book_appointment(event, user_id, role):
                 "slotId": slot_id,
                 "warning": "Booking succeeded; request replay status is being reconciled",
             })
-        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException" and not reserved:
+        if exc.response.get("Error", {}).get("Code") in ("ConditionalCheckFailedException", "TransactionCanceledException") and not reserved:
             _delete_idempotency_record(idem_table, idem_key)
             return _response(409, {"message": "Slot is unavailable, expired or fully booked"})
         logger.exception("Booking operation failed")
@@ -2959,7 +3017,10 @@ def _book_appointment(event, user_id, role):
             except Exception:
                 pass
         if reserved:
-            _release_slot_reservation(slots, slot_id, now)
+            if offer:
+                _restore_waitlist_offer(offer, patient_id, now)
+            else:
+                _release_slot_reservation(slots, slot_id, now)
         _delete_idempotency_record(idem_table, idem_key)
         return _response(500, {"message": "Appointment could not be confirmed; please retry with a new Idempotency-Key"})
     except Exception:
@@ -2976,7 +3037,10 @@ def _book_appointment(event, user_id, role):
             except Exception:
                 pass
         if reserved:
-            _release_slot_reservation(slots, slot_id, now)
+            if offer:
+                _restore_waitlist_offer(offer, patient_id, now)
+            else:
+                _release_slot_reservation(slots, slot_id, now)
         _delete_idempotency_record(idem_table, idem_key)
         logger.exception("Appointment persistence failed")
         return _response(409, {"message": "Appointment could not be confirmed; slot reservation was released when possible"})
@@ -4681,7 +4745,7 @@ def _lambda_handler_impl(event, context):
         match = re.fullmatch(r"/slots/([^/]+)", path)
 
         if method == "GET" and match:
-            return _get_slot(match.group(1))
+            return _get_slot(unquote(match.group(1)))
 
         # Patient appointment reschedule (Step Functions saga)
         reschedule_match = re.fullmatch(r"/appointments/([1-9][0-9]{0,19})", path)
@@ -4698,6 +4762,10 @@ def _lambda_handler_impl(event, context):
         # Patient appointment booking
         if method == "POST" and path == "/appointments":
             return _book_appointment(event, user_id, role)
+
+        offer_match = re.fullmatch(r"/waitlist-offers/([^/]+)/accept", path)
+        if method == "POST" and offer_match:
+            return _accept_waitlist_offer(unquote(offer_match.group(1)), event, user_id, role)
 
         # Patient waitlist
         if method == "POST" and path == "/waitlist":
