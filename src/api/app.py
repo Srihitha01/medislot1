@@ -3840,6 +3840,7 @@ def _patient_appointments(user_id, event):
             a.slot_id AS slotId,
             a.consultation_type_id AS consultationTypeId,
             a.reschedule_count AS rescheduleCount,
+            a.reschedule_in_progress AS rescheduleInProgress,
             a.slot_start_utc AS slotStartUtc,
             a.slot_end_utc AS slotEndUtc,
             a.status AS status,
@@ -3944,7 +3945,7 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                     """
                     SELECT appointment_id, patient_user_id, doctor_user_id,
                            consultation_type_id, slot_id, slot_start_utc,
-                           slot_end_utc, status, reschedule_count,
+                           slot_end_utc, fee_amount, status, reschedule_count,
                            last_reschedule_id, reschedule_in_progress,
                            reschedule_request_id,
                            TIMESTAMPDIFF(SECOND, updated_at, CURRENT_TIMESTAMP(3)) AS reschedule_lock_age
@@ -3996,9 +3997,28 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                 if str(appointment.get("doctor_user_id")) != str(target.get("doctorId")):
                     conn.rollback()
                     return _response(400, {"message": "Target slot must belong to the same doctor"})
-                if str(appointment.get("consultation_type_id")) != str(target.get("consultationTypeId")):
+                cur.execute("""SELECT consultation_type_id, name, fee_amount FROM consultation_types
+                               WHERE consultation_type_id=%s AND doctor_user_id=%s AND is_active=1""",
+                            (int(target["consultationTypeId"]), int(appointment["doctor_user_id"])))
+                target_type = cur.fetchone()
+                if not target_type:
                     conn.rollback()
-                    return _response(400, {"message": "Target slot must use the same consultation type"})
+                    return _response(409, {"message": "Target consultation is no longer active"})
+                cur.execute("SELECT name FROM consultation_types WHERE consultation_type_id=%s", (appointment["consultation_type_id"],))
+                original_type = cur.fetchone() or {}
+                old_fee = Decimal(str(appointment["fee_amount"]))
+                new_fee = Decimal(str(target_type["fee_amount"]))
+                if data.get("expectedFee") is not None and str(data["expectedFee"]) != str(new_fee):
+                    try:
+                        matches = Decimal(str(data["expectedFee"])) == new_fee
+                    except Exception:
+                        matches = False
+                    if not matches:
+                        conn.rollback()
+                        return _response(409, {"message": "Consultation fee changed; refresh and confirm again"})
+                if new_fee != old_fee and data.get("expectedFee") is None:
+                    conn.rollback()
+                    return _response(400, {"message": "Confirm the new consultation fee before rescheduling"})
                 if str(appointment.get("slot_id")) == target_slot_id:
                     conn.rollback()
                     return _response(400, {"message": "Choose a different slot from the current appointment"})
@@ -4083,6 +4103,11 @@ def _reschedule_appointment(appointment_id, event, user_id, role):
                     "targetEndUtc": target_end,
                     "rescheduleCount": used + 1,
                     "originalLastRescheduleId": appointment.get("last_reschedule_id"),
+                    "originalConsultationTypeId": int(appointment["consultation_type_id"]),
+                    "targetConsultationTypeId": int(target_type["consultation_type_id"]),
+                    "originalConsultationName": original_type.get("name"),
+                    "targetConsultationName": target_type["name"],
+                    "originalFee": str(old_fee), "targetFee": str(new_fee),
                 }
             conn.commit()
         except Exception:

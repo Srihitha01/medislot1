@@ -250,6 +250,15 @@ def update_appointment(event: dict, context=None):
                          int(event["appointmentId"]), int(event["patientId"]), event["originalSlotId"]))
             if cur.rowcount != 1:
                 _error("RESCHEDULE_CONFLICT", "Appointment could not be moved")
+            if "targetConsultationTypeId" in event:
+                cur.execute("""SELECT fee_amount FROM consultation_types WHERE consultation_type_id=%s
+                               AND doctor_user_id=%s AND is_active=1 FOR UPDATE""",
+                            (event["targetConsultationTypeId"], event["doctorId"]))
+                consultation = cur.fetchone()
+                if not consultation or Decimal(str(consultation["fee_amount"])) != Decimal(event["targetFee"]):
+                    _error("CONSULTATION_CHANGED", "Target consultation or fee changed")
+                cur.execute("UPDATE appointments SET consultation_type_id=%s, fee_amount=%s WHERE appointment_id=%s",
+                            (event["targetConsultationTypeId"], event["targetFee"], event["appointmentId"]))
         conn.commit()
         return {**event, "appointmentUpdated": True}
     except Exception:
@@ -368,6 +377,9 @@ def revert_appointment(event: dict, context=None):
                                 (event["originalSlotId"], event["originalStartUtc"].replace("Z", "").replace("T", " "),
                                  event["originalEndUtc"].replace("Z", "").replace("T", " "), event.get("originalLastRescheduleId"),
                                  int(event["appointmentId"]), int(event["patientId"]), event["targetSlotId"]))
+                    if "originalConsultationTypeId" in event:
+                        cur.execute("UPDATE appointments SET consultation_type_id=%s, fee_amount=%s WHERE appointment_id=%s",
+                                    (event["originalConsultationTypeId"], event["originalFee"], event["appointmentId"]))
                 elif row["slot_id"] == event["originalSlotId"]:
                     cur.execute("""UPDATE appointments SET reschedule_in_progress=0, reschedule_request_id=NULL,
                                        updated_at=CURRENT_TIMESTAMP(3)
@@ -446,6 +458,15 @@ def finalize_reschedule(event: dict, context=None):
                 "newEndUtc": event["targetEndUtc"], "oldStartUtc": event["originalStartUtc"], "oldEndUtc": event["originalEndUtc"], "rescheduleCount": int(event["rescheduleCount"]),
                 "rescheduleId": str(event["rescheduleId"]), "eventOrInterval": f"RESCHEDULE_{int(event['rescheduleCount'])}",
             }
+            if "targetFee" in event:
+                delta = Decimal(event["targetFee"]) - Decimal(event["originalFee"])
+                cur.execute("""INSERT INTO reschedule_fee_adjustments
+                    (reschedule_id, appointment_id, original_fee, new_fee, adjustment_amount)
+                    VALUES (%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE reschedule_id=reschedule_id""",
+                    (event["rescheduleId"], event["appointmentId"], event["originalFee"], event["targetFee"], str(delta)))
+                rescheduled_detail.update({"originalConsultationName": event.get("originalConsultationName"),
+                    "targetConsultationName": event.get("targetConsultationName"), "originalFee": event["originalFee"],
+                    "feeAmount": event["targetFee"], "feeAdjustment": str(delta)})
             seat_freed_detail = {"slotId": event["originalSlotId"], "doctorId": int(event["doctorId"]),
                 "appointmentId": int(event["appointmentId"]), "rescheduleId": str(event["rescheduleId"]),
                 "startUtc": event["originalStartUtc"], "reason": "APPOINTMENT_RESCHEDULED"}
@@ -803,6 +824,13 @@ def _notification_details(event_type, detail):
         lines.append(f"Consultation fee: ₹{Decimal(str(fee)):.2f}")
     if event_type == "AppointmentCancelled" and detail.get("refundAmount") is not None:
         lines.append(f"Refund: {detail.get('refundPercent', 0)}% (₹{Decimal(str(detail['refundAmount'])):.2f})")
+    if event_type == "AppointmentRescheduled" and "feeAdjustment" in detail:
+        delta = Decimal(detail["feeAdjustment"])
+        lines.extend([f"Previous consultation: {detail.get('originalConsultationName') or 'Not specified'}",
+                      f"New consultation: {detail.get('targetConsultationName') or 'Not specified'}",
+                      f"Original fee: ₹{Decimal(detail['originalFee']):.2f}",
+                      f"Additional payable (ledger): ₹{delta:.2f}" if delta > 0 else
+                      f"Refund due (ledger): ₹{-delta:.2f}" if delta < 0 else "No fee adjustment"])
     if event_type == "AppointmentRescheduled" and detail.get("rescheduleCount") is not None:
         lines.append(f"Reschedule attempts remaining: {max(0, 2-int(detail['rescheduleCount']))}")
     if event_type == "WaitlistOfferIssued" and detail.get("expiresAt"):

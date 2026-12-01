@@ -419,32 +419,40 @@ function addRescheduleControl(row,a){
       const start=new Date(),end=new Date(start.getTime()+30*86400000);
       const params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString()});
       const data=await api('/doctors/'+encodeURIComponent(doctorId)+'/slots?'+params);
+      const profile=(await api('/doctors/'+encodeURIComponent(doctorId))).doctor;
+      const types=new Map((profile.consultationTypes||[]).map(t=>[String(t.consultationTypeId),t]));
       const opts=(data.items||[]).filter(slot=>
         Number(slot.freeSeats)>0 &&
-        String(slot.consultationTypeId)===consultationTypeId &&
-        String(slot.slotId)!==String(rawSlotId) &&
-        asUtc(slot.startUtc).getTime()!==asUtc(originalStart).getTime()
+        types.has(String(slot.consultationTypeId)) &&
+        String(slot.slotId)!==String(rawSlotId)
       ).sort((x,y)=>new Date(x.startUtc)-new Date(y.startUtc));
       if(!opts.length){
-        panel.replaceChildren(node('span','No other open slots with this doctor for the same consultation type. If the slot you want is full, join its waitlist from Find a doctor.'));
+        panel.replaceChildren(node('span','No other open slots with this doctor. If the slot you want is full, join its waitlist from Find a doctor.'));
         return;
       }
       const select=document.createElement('select');
       for(const slot of opts){
         const option=document.createElement('option');
-        option.value=slot.slotId;option.textContent=slotLabel(slot.startUtc,slot.endUtc);select.append(option);
+        option.value=slot.slotId;const t=types.get(String(slot.consultationTypeId));option.textContent=`${t.name} · ₹${Number(t.fee).toFixed(2)} · ${slotLabel(slot.startUtc,slot.endUtc)}`;select.append(option);
       }
+      const typeFilter=document.createElement('select');
+      typeFilter.append(new Option('All consultation types',''));
+      for(const [id,t] of types)typeFilter.append(new Option(t.name,id));
+      typeFilter.onchange=()=>{for(const option of select.options){const slot=opts.find(x=>String(x.slotId)===option.value);option.hidden=!!typeFilter.value&&String(slot.consultationTypeId)!==typeFilter.value;option.disabled=option.hidden;}const first=Array.from(select.options).find(o=>!o.disabled);select.value=first?first.value:'';confirmButton.disabled=!first;};
       const confirmButton=node('button','Confirm reschedule','primary-btn');confirmButton.type='button';
       confirmButton.onclick=async()=>{
         const target=select.value,key=String(a.appointmentId)+':'+target;
         if(!rescheduleKeys.has(key))rescheduleKeys.set(key,makeRescheduleKey());
-        if(!confirm('Move this appointment to the selected slot? You can reschedule at most twice.'))return;
-        confirmButton.disabled=true;select.disabled=true;
+        const chosen=opts.find(slot=>String(slot.slotId)===target), type=types.get(String(chosen.consultationTypeId));
+        const delta=Number(type.fee)-Number(a.feeAmount);
+        const adjustment=delta>0?`Additional payable: ₹${delta.toFixed(2)}`:delta<0?`Refund due: ₹${(-delta).toFixed(2)}`:'No fee adjustment';
+        if(!confirm(`Move to ${type.name}? ${adjustment}. Financial adjustments are recorded in the ledger. You can reschedule at most twice.`))return;
+        confirmButton.disabled=true;select.disabled=true;typeFilter.disabled=true;
         try{
           const result=await api('/appointments/'+encodeURIComponent(a.appointmentId),{
             method:'PATCH',
             headers:{'Idempotency-Key':rescheduleKeys.get(key)},
-            body:JSON.stringify({targetSlotId:target})
+            body:JSON.stringify({targetSlotId:target,expectedFee:Number(type.fee).toFixed(2)})
           });
           notice(result.message||'Reschedule started…');
           let done=false;
@@ -456,17 +464,16 @@ function addRescheduleControl(row,a){
             const movedSlotId=moved&&(moved.slotId||moved.slot_id);
             const movedStart=moved&&(moved.slotStartUtc||moved.slot_start_utc);
             done=Boolean(moved&&(
-              String(movedSlotId||'')===String(target) ||
-              (targetSlot&&movedStart&&asUtc(movedStart).getTime()===asUtc(targetSlot.startUtc).getTime())
+              String(movedSlotId||'')===String(target) && !Number(moved.rescheduleInProgress||0)
             ));
           }
           notice(done?'Appointment rescheduled successfully.':'Reschedule is still processing. Refresh shortly to check its status.');
           await loadAppointments();await loadNotifications();await refreshDoctorSlots();
         }catch(error){
-          notice(error.message,true);confirmButton.disabled=false;select.disabled=false;
+          notice(error.message,true);confirmButton.disabled=false;select.disabled=false;typeFilter.disabled=false;
         }
       };
-      panel.replaceChildren(node('span','Choose a new slot with the same doctor: '),select,confirmButton);
+      panel.replaceChildren(node('span','Choose a new slot with the same doctor: '),typeFilter,select,confirmButton);
     }catch(error){
       panel.replaceChildren(node('span','Could not load available slots: '+error.message));
     }
