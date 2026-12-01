@@ -183,12 +183,16 @@ def _claim_target_owned(event: dict):
     if idem.get_item(Key={"idemKey": marker}, ConsistentRead=True).get("Item"):
         return {**event, "targetClaimed": True}
     now = _now()
+    slot = _table("SLOTS_TABLE").get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item") or {}
+    version = int(slot.get("version", 0))
+    if int(slot.get("capacity", 0)) - int(slot.get("bookedCount", 0)) <= len(_waiters(slot_id)):
+        _error("TARGET_UNAVAILABLE", "Available seats are reserved for the waitlist")
     try:
         _transact([
             {"Update": {"TableName": os.environ["SLOTS_TABLE"], "Key": _av_map({"slotId": slot_id}),
                 "UpdateExpression": "SET bookedCount=if_not_exists(bookedCount,:zero)+:one, pendingReservations=if_not_exists(pendingReservations,:zero)+:one, version=if_not_exists(version,:zero)+:one, updatedAt=:now",
-                "ConditionExpression": "attribute_exists(slotId) AND #st=:open AND bookedCount < #cap AND startUtc > :now AND (attribute_not_exists(heldOfferId) OR holdExpiresAt <= :epoch)",
-                "ExpressionAttributeNames": {"#st": "status", "#cap": "capacity"}, "ExpressionAttributeValues": _av_map({":zero": 0, ":one": 1, ":open": "OPEN", ":now": _now_iso(), ":epoch": now})}},
+                "ConditionExpression": "attribute_exists(slotId) AND #st=:open AND bookedCount < #cap AND startUtc > :now AND (attribute_not_exists(heldOfferId) OR holdExpiresAt <= :epoch) AND (attribute_not_exists(version) OR version=:expected)",
+                "ExpressionAttributeNames": {"#st": "status", "#cap": "capacity"}, "ExpressionAttributeValues": _av_map({":zero": 0, ":one": 1, ":open": "OPEN", ":now": _now_iso(), ":epoch": now, ":expected": version})}},
             {"Put": {"TableName": os.environ["IDEMPOTENCY_TABLE"], "Item": _av_map({"idemKey": marker, "status": "CLAIMED", "createdAt": now, "expiresAt": now+604800}), "ConditionExpression": "attribute_not_exists(idemKey)"}},
         ])
     except ClientError as exc:
@@ -485,10 +489,10 @@ def _ensure_waitlist_counter(patient_id: str):
 
 def _waiters(slot_id: str):
     table = _table("WAITLIST_TABLE")
-    response = table.query(KeyConditionExpression=Key("slotId").eq(slot_id))
+    response = table.query(ConsistentRead=True, KeyConditionExpression=Key("slotId").eq(slot_id))
     rows = list(response.get("Items", []))
     while response.get("LastEvaluatedKey"):
-        response = table.query(KeyConditionExpression=Key("slotId").eq(slot_id), ExclusiveStartKey=response["LastEvaluatedKey"])
+        response = table.query(ConsistentRead=True, KeyConditionExpression=Key("slotId").eq(slot_id), ExclusiveStartKey=response["LastEvaluatedKey"])
         rows.extend(response.get("Items", []))
     return sorted((x for x in rows if x.get("status") == "WAITING"), key=lambda x: x.get("joinedAt", ""))
 
@@ -891,6 +895,12 @@ def _dispatch_one(event: dict):
     default_title, default_message = notification_copy.get(
         event_type, (f"MediSlot: {event_type}", f"Your MediSlot appointment has an update: {event_type}.")
     )
+    if event_type == "AppointmentCancelled" and detail.get("reason") == "DOCTOR_BLACKOUT":
+        default_title = "Appointment cancelled - Doctor unavailable"
+        default_message = "Your appointment was cancelled due to doctor unavailability. A 100% refund has been recorded; payment transfer is not processed by MediSlot."
+    if event_type in ("WaitlistLeft", "WaitlistOfferExpired") and detail.get("reason") == "DOCTOR_BLACKOUT":
+        default_title = "Waitlist closed - Doctor unavailable"
+        default_message = "Your waitlist entry or reserved seat has been closed because the doctor is unavailable. Please choose another appointment."
     patient_title = str(detail.get("title") or default_title)[:100]
     patient_message = default_message + "\n\n" + _notification_details(event_type, detail)
     sns = boto3.client("sns", region_name=_region())

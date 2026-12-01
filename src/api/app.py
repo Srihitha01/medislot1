@@ -567,6 +567,19 @@ def _create_slot(event, user_id, role):
 # WAITLIST
 # ---------------------------------------------------------
 
+def _waiting_seats(slot_id):
+    """Strongly consistent base-table query; never use the eventual GSI here."""
+    table = _table("WAITLIST_TABLE")
+    args = {"KeyConditionExpression": Key("slotId").eq(slot_id), "ConsistentRead": True}
+    count = 0
+    while True:
+        page = table.query(**args)
+        count += sum(row.get("status") == "WAITING" for row in page.get("Items", []))
+        if not page.get("LastEvaluatedKey"):
+            return count
+        args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
 def _join_waitlist(event, user_id, role):
     if role != "patient":
         return _response(
@@ -654,6 +667,10 @@ def _join_waitlist(event, user_id, role):
                         ),
                     }
                 },
+                {"Update": {"TableName": os.environ["SLOTS_TABLE"], "Key": _av_map({"slotId": slot_id}),
+                    "UpdateExpression": "SET version=if_not_exists(version,:zero)+:one",
+                    "ConditionExpression": "#s=:open", "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": _av_map({":open": "OPEN", ":zero": 0, ":one": 1})}},
             ]
         )
 
@@ -2005,8 +2022,12 @@ def _doctor_collection(
                         WHERE doctor_user_id = %s AND blackout_date = %s
                         """, (user_id, day)
                     )
+                    retry_id = None
                     for existing in cur.fetchall():
                         if resource_id and int(existing["blackout_id"]) == resource_id:
+                            continue
+                        if method == "POST" and full_day and bool(existing["is_full_day"]):
+                            retry_id = int(existing["blackout_id"])
                             continue
                         if full_day or bool(existing["is_full_day"]):
                             raise ValueError("A full-day blackout conflicts with another block on this date")
@@ -2015,9 +2036,14 @@ def _doctor_collection(
                                 from datetime import datetime as dt
                                 return (dt.min + value).time()
                             return value
+                        if method == "POST" and start == to_time(existing["start_time"]) and end == to_time(existing["end_time"]):
+                            retry_id = int(existing["blackout_id"])
+                            continue
                         if start < to_time(existing["end_time"]) and to_time(existing["start_time"]) < end:
                             raise ValueError("Timed blackout overlaps an existing block")
-                    if method == "POST":
+                    if retry_id:
+                        new_id = retry_id
+                    elif method == "POST":
                         cur.execute(
                             """
                             INSERT INTO blackout_dates
@@ -2041,9 +2067,10 @@ def _doctor_collection(
                             return _response(404, {"message": "Blackout not found"})
                         new_id = resource_id
                     conn.commit()
-                    return _response(201 if method == "POST" else 200, {
-                        "blackoutId": new_id, "date": day.isoformat(),
-                        "fullDay": full_day
+                    outcome = _apply_blackout_slots(user_id, day, start, end)
+                    return _response(409 if outcome["failedSlots"] else (201 if method == "POST" else 200), {
+                        "blackoutId": new_id, "date": day.isoformat(), "fullDay": full_day,
+                        **outcome, "paymentStatus": "LEDGER_ONLY_NO_PAYMENT_GATEWAY"
                     })
 
                 if method == "DELETE" and resource_id:
@@ -2764,27 +2791,6 @@ def _book_appointment(event, user_id, role):
 
             policy_cur.execute(
                 """
-                SELECT COUNT(*) AS active_count
-                FROM appointments
-                WHERE patient_user_id=%s
-                  AND status IN ('booked', 'confirmed')
-                """,
-                (int(patient_id),),
-            )
-            active_count = int((policy_cur.fetchone() or {}).get("active_count", 0))
-            if active_count >= 3:
-                conn.rollback()
-                _delete_idempotency_record(idem_table, idem_key)
-                logger.info(
-                    "BOOKING_REJECTED_PATIENT_ACTIVE_LIMIT patientId=%s activeCount=%s limit=3",
-                    patient_id, active_count,
-                )
-                return _response(409, {
-                    "message": "You can have a maximum of 3 active appointments across all doctors. Cancel or complete an appointment before booking another."
-                })
-
-            policy_cur.execute(
-                """
                 SELECT COUNT(*) AS doctor_active_count
                 FROM appointments
                 WHERE patient_user_id=%s
@@ -2794,15 +2800,15 @@ def _book_appointment(event, user_id, role):
                 (int(patient_id), int(doctor_id)),
             )
             doctor_active_count = int((policy_cur.fetchone() or {}).get("doctor_active_count", 0))
-            if doctor_active_count >= 1:
+            if doctor_active_count >= 3:
                 conn.rollback()
                 _delete_idempotency_record(idem_table, idem_key)
                 logger.info(
-                    "BOOKING_REJECTED_DUPLICATE_DOCTOR patientId=%s doctorId=%s",
-                    patient_id, doctor_id,
+                    "BOOKING_REJECTED_DOCTOR_ACTIVE_LIMIT patientId=%s doctorId=%s activeCount=%s limit=3",
+                    patient_id, doctor_id, doctor_active_count,
                 )
                 return _response(409, {
-                    "message": "You already have an active appointment with this doctor. You can book another appointment with this doctor after the existing appointment is completed or cancelled."
+                    "message": "You already have 3 active appointments with this doctor. Complete or cancel an existing appointment before booking another."
                 })
 
         # OCC on the slot item. Every competing writer must present the version
@@ -2816,6 +2822,11 @@ def _book_appointment(event, user_id, role):
             if not current:
                 raise ValueError("Slot does not exist")
             current_version = int(current.get("version", 0))
+            waiting = _waiting_seats(slot_id)
+            if int(current.get("capacity", 0)) - int(current.get("bookedCount", 0)) <= waiting:
+                conn.rollback()
+                _delete_idempotency_record(idem_table, idem_key)
+                return _response(409, {"message": "Available seats are reserved for the waitlist"})
             try:
                 updated = slots.update_item(
                     Key={"slotId": slot_id},
@@ -3100,7 +3111,65 @@ def _patient_refunds(user_id):
     return _refund_ledger_rows(_PATIENT_REFUNDS_SQL, user_id)
 
 
-def _cancel_doctor_slot(slot_id, doctor_id):
+def _close_blackout_waitlists(slot_id):
+    table = _table("WAITLIST_TABLE")
+    args = {"KeyConditionExpression": Key("slotId").eq(slot_id), "ConsistentRead": True}
+    while True:
+        page = table.query(**args)
+        for item in page.get("Items", []):
+            status = item.get("status")
+            if item.get("type") != "WAITLIST" or status not in ("WAITING", "OFFERED"):
+                continue
+            pid = str(item["patientId"])
+            _ensure_waitlist_counter(pid)
+            actions = [{"Update": {"TableName": os.environ["WAITLIST_TABLE"],
+                "Key": _av_map({"slotId": slot_id, "waitlistKey": item["waitlistKey"]}),
+                "UpdateExpression": "SET #s=:expired REMOVE offerId, offerExpiresAt",
+                "ConditionExpression": "#s=:previous", "ExpressionAttributeNames": {"#s": "status"},
+                "ExpressionAttributeValues": _av_map({":expired": "EXPIRED", ":previous": status})}},
+                {"Update": {"TableName": os.environ["WAITLIST_COUNTERS_TABLE"], "Key": _av_map({"patientId": pid}),
+                "UpdateExpression": "SET waitlistCount=waitlistCount-:one", "ConditionExpression": "waitlistCount>=:one",
+                "ExpressionAttributeValues": _av_map({":one": 1})}}]
+            offer = item.get("offerId")
+            if status == "OFFERED" and offer:
+                actions.append({"Update": {"TableName": os.environ["HOLD_OFFERS_TABLE"], "Key": _av_map({"offerId": offer}),
+                    "UpdateExpression": "SET #s=:expired, ttlAt=:ttl REMOVE activeBucket", "ConditionExpression": "#s=:active",
+                    "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": _av_map({":expired": "EXPIRED", ":active": "ACTIVE", ":ttl": int(time.time())+604800})}})
+            _dynamodb_client().transact_write_items(TransactItems=actions)
+            _publish_medislot_event("WaitlistOfferExpired" if offer else "WaitlistLeft", {"slotId": slot_id, "patientId": int(pid), "eventId": item["waitlistKey"], "reason": "DOCTOR_BLACKOUT", **({"offerId": offer} if offer else {})})
+        if not page.get("LastEvaluatedKey"):
+            break
+        args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    _table("SLOTS_TABLE").update_item(Key={"slotId": slot_id}, UpdateExpression="REMOVE heldOfferId, heldBucket, holdExpiresAt", ConditionExpression="#s=:closed", ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":closed": "CANCELLING"})
+
+
+def _apply_blackout_slots(doctor_id, day, start, end):
+    """Apply a persisted blackout to existing future overlapping slots; retry same block on failure."""
+    lower = datetime.combine(day, start or dt_time.min, tzinfo=IST).astimezone(timezone.utc)
+    upper = (datetime.combine(day, end, tzinfo=IST) if end else datetime.combine(day + timedelta(days=1), dt_time.min, tzinfo=IST)).astimezone(timezone.utc)
+    now = datetime.now(timezone.utc)
+    table = _table("SLOTS_TABLE")
+    items = _scan_all(table, ConsistentRead=True, FilterExpression=Attr("doctorId").eq(str(doctor_id)))
+    failures, count, refund = [], 0, Decimal("0")
+    for item in items:
+        a = datetime.fromisoformat(str(item["startUtc"]).replace("Z", "+00:00"))
+        b = datetime.fromisoformat(str(item["endUtc"]).replace("Z", "+00:00"))
+        if a <= now or a >= upper or b <= lower:
+            continue
+        if item.get("status") not in ("OPEN", "FULL", "CANCELLING", "BLACKOUT"):
+            continue
+        result = _cancel_doctor_slot(item["slotId"], doctor_id, blackout=True)
+        body = json.loads(result["body"])
+        if result["statusCode"] != 200:
+            failures.append({"slotId": item["slotId"], "message": body.get("message")})
+        else:
+            count += body.get("cancelledAppointments", 0)
+            refund += Decimal(str(body.get("refundTotal", 0)))
+    return {"cancelledAppointments": count, "refundTotal": str(refund), "refundPercent": 100,
+            "failedSlots": failures, "requiresReconciliation": bool(failures)}
+
+
+def _cancel_doctor_slot(slot_id, doctor_id, blackout=False):
     """Close a slot, drain in-flight bookings, then cancel appointments with full ledger refunds."""
     if not isinstance(slot_id, str) or not slot_id.strip() or len(slot_id) > 100:
         return _response(400, {"message": "A valid slotId is required"})
@@ -3115,10 +3184,10 @@ def _cancel_doctor_slot(slot_id, doctor_id):
             return _response(404, {"message": "Slot was not found"})
         if str(current.get("doctorId")) != str(doctor_id):
             return _response(403, {"message": "You can only cancel your own slot"})
-        if current.get("status") == "CANCELLED":
+        if current.get("status") == "CANCELLED" and not blackout:
             return _response(200, {"message": "Slot is already cancelled", "slotId": slot_id, "cancelledAppointments": 0})
         current_status = str(current.get("status", "")).upper()
-        if current_status in {"OPEN", "FULL"}:
+        if current_status in ({"OPEN", "FULL", "BLACKOUT"} if blackout else {"OPEN", "FULL"}):
             # FULL slots are cancellable too: transition them to CANCELLING
             # atomically so no new reservation can race with the cancellation.
             slots.update_item(
@@ -3157,13 +3226,19 @@ def _cancel_doctor_slot(slot_id, doctor_id):
         logger.exception("DOCTOR_SLOT_CANCELLATION_START_FAILED slotId=%s doctorId=%s", slot_id, doctor_id)
         return _response(500, {"message": "Unable to close slot for cancellation"})
 
+    if blackout:
+        try:
+            _close_blackout_waitlists(slot_id)
+        except Exception:
+            logger.exception("BLACKOUT_WAITLIST_CLOSE_FAILED")
+            return _response(409, {"message": "Waitlist closure needs reconciliation; retry blackout"})
     conn = _db_connection()
     cancelled = []
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """SELECT appointment_id, patient_user_id, doctor_user_id, slot_id,
-                          slot_start_utc, fee_amount
+                          slot_start_utc, fee_amount, reschedule_in_progress
                    FROM appointments
                    WHERE slot_id=%s AND doctor_user_id=%s
                      AND status IN ('booked','confirmed')
@@ -3171,6 +3246,9 @@ def _cancel_doctor_slot(slot_id, doctor_id):
                 (slot_id, int(doctor_id)),
             )
             appointments = cur.fetchall()
+            if blackout and any(row.get("reschedule_in_progress") for row in appointments):
+                conn.rollback()
+                return _response(409, {"message": "Reschedule in progress; retry blackout shortly"})
             if any(row["slot_start_utc"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) for row in appointments):
                 conn.rollback()
                 try:
@@ -3209,19 +3287,27 @@ def _cancel_doctor_slot(slot_id, doctor_id):
                 cur.execute("SELECT email FROM users WHERE user_id=%s AND role='patient'", (pid,))
                 patient = cur.fetchone() or {}
                 cancelled.append({"appointmentId": aid, "patientId": pid, "email": patient.get("email"), "fee": fee})
+                if blackout:
+                    payload = {"appointmentId": aid, "patientId": pid, "doctorId": int(doctor_id),
+                               "slotId": slot_id, "refundPercent": 100, "refundAmount": str(fee),
+                               "refundTier": "DOCTOR_FULL", "cancelledBy": "DOCTOR", "reason": "DOCTOR_BLACKOUT"}
+                    cur.execute("INSERT INTO event_outbox (event_type,event_key,payload_json,status) VALUES (%s,%s,%s,'PENDING') ON DUPLICATE KEY UPDATE event_id=LAST_INSERT_ID(event_id)",
+                                ("AppointmentCancelled", f"AppointmentCancelled#{aid}#DOCTOR_BLACKOUT", json.dumps(payload)))
             conn.commit()
 
         slots.update_item(
             Key={"slotId": slot_id},
-            UpdateExpression="SET #st=:cancelled, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
+            UpdateExpression=("SET #st=:cancelled, bookedCount=:zero, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one" if blackout else "SET #st=:cancelled, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one"),
             ConditionExpression="#st=:cancelling AND doctorId=:doctor AND pendingReservations=:zero",
             ExpressionAttributeNames={"#st": "status", "#v": "version"},
             ExpressionAttributeValues={
-                ":cancelled": "CANCELLED", ":cancelling": "CANCELLING",
+                ":cancelled": "BLACKOUT" if blackout else "CANCELLED", ":cancelling": "CANCELLING",
                 ":now": datetime.now(timezone.utc).isoformat(), ":zero": 0,
                 ":one": 1, ":doctor": str(doctor_id),
             },
         )
+        if blackout:
+            return _response(200, {"cancelledAppointments": len(cancelled), "refundTotal": str(sum((x["fee"] for x in cancelled), Decimal("0"))), "slotStatus": "BLACKOUT"})
         _publish_medislot_event("SlotCancelled", {
             "slotId": slot_id, "doctorId": int(doctor_id),
             "cancelledAppointments": len(cancelled), "cancelledBy": "DOCTOR",
@@ -4305,7 +4391,7 @@ def _public_doctor_slots(doctor_id, event):
             item["bookedCount"] = booked
         held = bool(item.get("heldOfferId") and int(item.get("holdExpiresAt", 0)) > int(now_dt.timestamp()))
         item["heldSeats"] = int(held)
-        item["freeSeats"] = 0 if held else max(0, int(item.get("capacity", 0)) - booked)
+        item["freeSeats"] = 0 if held else max(0, int(item.get("capacity", 0)) - booked - _waiting_seats(item["slotId"]))
         if item["freeSeats"] > 0 or str(params.get("includeFull", "")).lower() == "true":
             visible.append(item)
     payload["items"] = visible
