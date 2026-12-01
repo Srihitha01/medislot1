@@ -138,6 +138,8 @@ Resources:
                 Resource:
                   - !Ref DoctorNotificationsTopic
                   - !Sub "${DoctorNotificationsTopic}:*"
+                  - !Ref PatientNotificationsTopicArn
+                  - !Sub "${PatientNotificationsTopicArn}:*"
               - Effect: Allow
                 Action: [events:PutEvents]
                 Resource: !GetAtt MediSlotEventBus.Arn

@@ -20,6 +20,8 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub medislot-${Environment}-vpc
+        - Key: Project
+          Value: MediSlot
 
   InternetGateway:
     Type: AWS::EC2::InternetGateway
@@ -511,4 +513,3 @@ Outputs:
     Value: !Ref SNSInterfaceEndpoint
     Export:
       Name: !Sub medislot-${Environment}-SNSInterfaceEndpointId
-

@@ -439,7 +439,7 @@ def finalize_reschedule(event: dict, context=None):
                 "appointmentId": int(event["appointmentId"]), "patientId": int(event["patientId"]),
                 "doctorId": int(event["doctorId"]), "oldSlotId": event["originalSlotId"],
                 "newSlotId": event["targetSlotId"], "newStartUtc": event["targetStartUtc"],
-                "newEndUtc": event["targetEndUtc"], "rescheduleCount": int(event["rescheduleCount"]),
+                "newEndUtc": event["targetEndUtc"], "oldStartUtc": event["originalStartUtc"], "oldEndUtc": event["originalEndUtc"], "rescheduleCount": int(event["rescheduleCount"]),
                 "rescheduleId": str(event["rescheduleId"]), "eventOrInterval": f"RESCHEDULE_{int(event['rescheduleCount'])}",
             }
             seat_freed_detail = {"slotId": event["originalSlotId"], "doctorId": int(event["doctorId"]),
@@ -702,70 +702,109 @@ def _mark_dispatch(dispatch_key: str, status: str):
         )
 
 
-def _ensure_patient_email_subscription(sns, topic: str, email: str, patient_id: int) -> None:
-    """Ensure one patient email subscription with a per-patient SNS filter.
-
-    SNS email subscriptions require recipient confirmation. A pending
-    subscription is treated as already created to avoid repeated confirmation
-    emails on every notification.
-    """
-    endpoint = email.strip().lower()
-    token = None
-    while True:
-        request = {"TopicArn": topic}
-        if token:
-            request["NextToken"] = token
-        page = sns.list_subscriptions_by_topic(**request)
-        for item in page.get("Subscriptions", []):
-            if (
-                item.get("Protocol") == "email"
-                and str(item.get("Endpoint", "")).strip().lower() == endpoint
-            ):
-                return
-        token = page.get("NextToken")
-        if not token:
-            break
-
-    sns.subscribe(
-        TopicArn=topic,
-        Protocol="email",
-        Endpoint=endpoint,
-        Attributes={
-            "FilterPolicy": json.dumps({"patientId": [str(int(patient_id))]}),
-            "FilterPolicyScope": "MessageAttributes",
-        },
-        ReturnSubscriptionArn=True,
-    )
-    LOG.info(
-        "PATIENT_EMAIL_CONFIRMATION_REQUIRED patientId=%s endpoint=%s",
-        patient_id, endpoint,
-    )
-
-
-def _ensure_doctor_email_subscription(sns, topic: str, email: str) -> None:
-    """Fail closed if any shared-topic subscription could receive another doctor's mail."""
+def _ensure_email_subscription(sns, topic, email, attribute, value):
     endpoint = email.strip().lower()
     found = False
+    pending = False
     token = None
     while True:
         page = sns.list_subscriptions_by_topic(TopicArn=topic, **({"NextToken": token} if token else {}))
         for item in page.get("Subscriptions", []):
-            arn = item.get("SubscriptionArn", "")
             address = str(item.get("Endpoint", "")).strip().lower()
-            if not arn.startswith("arn:") or item.get("Protocol") != "email":
-                raise RuntimeError("Doctor topic has pending or unsupported subscriptions; review before publishing")
+            arn = item.get("SubscriptionArn", "")
+            if not arn.startswith("arn:"):
+                pending = pending or address == endpoint
+                continue
             attrs = sns.get_subscription_attributes(SubscriptionArn=arn)["Attributes"]
-            if attrs.get("FilterPolicyScope", "MessageAttributes") != "MessageAttributes" or json.loads(attrs.get("FilterPolicy", "{}")) != {"doctorEmail": [address]}:
-                raise RuntimeError("Doctor topic has an unsafe subscription filter; migrate before publishing")
+            policy = json.loads(attrs.get("FilterPolicy", "{}"))
+            values = policy.get(attribute)
+            if (item.get("Protocol") != "email" or attrs.get("FilterPolicyScope", "MessageAttributes") != "MessageAttributes"
+                    or set(policy) != {attribute} or not isinstance(values, list) or len(values) != 1
+                    or not isinstance(values[0], str)):
+                raise RuntimeError("Unsafe confirmed SNS subscription filter; review before publishing")
+            if attribute == "doctorEmail" and values != [address]:
+                raise RuntimeError("Doctor subscription filter does not match endpoint")
+            if (address == endpoint) != (values == [value]):
+                raise RuntimeError("SNS recipient filter does not match intended endpoint")
             found = found or address == endpoint
         token = page.get("NextToken")
         if not token:
             break
-    if not found:
+    if found:
+        return
+    if not pending:
         sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=endpoint,
-                      Attributes={"FilterPolicy": json.dumps({"doctorEmail": [endpoint]}),
+                      Attributes={"FilterPolicy": json.dumps({attribute: [value]}),
                                   "FilterPolicyScope": "MessageAttributes"}, ReturnSubscriptionArn=True)
-        raise RuntimeError("Doctor email subscription requires confirmation before delivery")
+    raise RuntimeError("Recipient SNS confirmation required; notification retained for retry")
+
+
+def _ensure_patient_email_subscription(sns, topic, email, patient_id):
+    _ensure_email_subscription(sns, topic, email, "patientId", str(int(patient_id)))
+
+
+def _ensure_doctor_email_subscription(sns, topic, email):
+    _ensure_email_subscription(sns, topic, email, "doctorEmail", email.strip().lower())
+
+
+def _notification_details(event_type, detail):
+    """Build plain-text SNS details from the event and authoritative RDS records."""
+    slot_id = detail.get("newSlotId") or detail.get("slotId")
+    appointment_id = detail.get("appointmentId")
+    conn = _db()
+    try:
+        with conn.cursor() as cur:
+            if appointment_id:
+                cur.execute("""SELECT a.doctor_user_id, a.consultation_type_id, a.slot_start_utc,
+                    a.slot_end_utc, a.fee_amount FROM appointments a WHERE a.appointment_id=%s""", (int(appointment_id),))
+                row = cur.fetchone() or {}
+            else:
+                row = {}
+            if slot_id:
+                doctor_id, type_id, start = slot_id.split("#", 2)
+            else:
+                doctor_id, type_id, start = row.get("doctor_user_id"), row.get("consultation_type_id"), row.get("slot_start_utc")
+            if not doctor_id or not type_id:
+                raise RuntimeError("Notification appointment details unavailable")
+            cur.execute("""SELECT d.full_name AS doctor_name, sp.name AS specialisation,
+                h.name AS hospital, ct.name AS consultation_type, ct.duration_min, ct.fee_amount
+                FROM doctors d LEFT JOIN specialisations sp ON sp.specialisation_id=d.specialisation_id
+                LEFT JOIN hospitals h ON h.hospital_id=d.hospital_id
+                JOIN consultation_types ct ON ct.consultation_type_id=%s WHERE d.user_id=%s""", (int(type_id), int(doctor_id)))
+            info = cur.fetchone() or {}
+            if not info:
+                raise RuntimeError("Notification consultation details unavailable")
+    finally:
+        conn.close()
+    def dt(value):
+        result = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return result.replace(tzinfo=timezone.utc) if result.tzinfo is None else result
+    ist = timezone(timedelta(hours=5, minutes=30))
+    def timing(start, end):
+        start, end = dt(start).astimezone(ist), dt(end).astimezone(ist)
+        return [f"Date: {start:%A, %d %B %Y}", f"Start time: {start:%I:%M %p} IST", f"End time: {end:%I:%M %p} IST"]
+    start = dt(detail.get("newStartUtc") or start)
+    end = detail.get("newEndUtc") or (row.get("slot_end_utc") if not slot_id else None) or start + timedelta(minutes=int(info["duration_min"]))
+    patient = _user_email(int(detail["patientId"]), "patient") if detail.get("patientId") else {}
+    lines = [f"Patient: {patient.get('name') or 'Patient'}", f"Doctor: {info.get('doctor_name') or 'Doctor'}",
+             f"Specialisation: {info.get('specialisation') or 'Not specified'}", f"Hospital: {info.get('hospital') or 'Not specified'}",
+             f"Consultation type: {info.get('consultation_type') or 'Not specified'}"]
+    if event_type == "AppointmentRescheduled":
+        old_start = detail.get("oldStartUtc") or detail["oldSlotId"].split("#", 2)[2]
+        old_end = detail.get("oldEndUtc") or dt(old_start) + timedelta(minutes=int(info["duration_min"]))
+        lines += ["", "Previous appointment:"] + timing(old_start, old_end) + ["", "New appointment:"]
+    lines += timing(start, end)
+    fee = detail.get("feeAmount", row.get("fee_amount", info.get("fee_amount")))
+    if fee is not None:
+        lines.append(f"Consultation fee: ₹{Decimal(str(fee)):.2f}")
+    if event_type == "AppointmentCancelled" and detail.get("refundAmount") is not None:
+        lines.append(f"Refund: {detail.get('refundPercent', 0)}% (₹{Decimal(str(detail['refundAmount'])):.2f})")
+    if event_type == "AppointmentRescheduled" and detail.get("rescheduleCount") is not None:
+        lines.append(f"Reschedule attempts remaining: {max(0, 2-int(detail['rescheduleCount']))}")
+    if event_type == "WaitlistOfferIssued" and detail.get("expiresAt"):
+        expiry = datetime.fromtimestamp(int(detail["expiresAt"]), timezone.utc).astimezone(ist)
+        lines.append(f"Claim before: {expiry:%d %B %Y, %I:%M %p} IST")
+    return "\n".join(lines)
 
 
 def _dispatch_recipient(event_type: str, detail: dict, recipient_type: str, user_id: int,
@@ -853,27 +892,24 @@ def _dispatch_one(event: dict):
         event_type, (f"MediSlot: {event_type}", f"Your MediSlot appointment has an update: {event_type}.")
     )
     patient_title = str(detail.get("title") or default_title)[:100]
-    patient_message = str(detail.get("message") or default_message)
+    patient_message = default_message + "\n\n" + _notification_details(event_type, detail)
     sns = boto3.client("sns", region_name=_region())
     results = []
+    errors = []
 
     # Every configured event is a patient notification.
     if patient_id:
-        results.append(_dispatch_recipient(event_type, detail, "patient", int(patient_id), patient_title, patient_message, sns))
+        try:
+            results.append(_dispatch_recipient(event_type, detail, "patient", int(patient_id), patient_title, patient_message, sns))
+        except Exception as exc:
+            LOG.exception("PATIENT_NOTIFICATION_FAILED")
+            errors.append(exc)
 
     # Doctors receive only appointment lifecycle events, including the completion
     # action. They never receive waitlist or reminder messages.
     doctor_events = {"AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled", "ConsultationCompleted", "WaitlistOfferAccepted"}
     if event_type in doctor_events and doctor_id:
-        doctor = _user_email(int(doctor_id), "doctor")
-        patient_name = "the patient"
-        if patient_id:
-            patient = _user_email(int(patient_id), "patient")
-            patient_name = patient.get("name") or patient_name
-        doctor_message = (
-            f"{patient_name} has an appointment update. "
-            f"Event: {event_type}. Please open your MediSlot dashboard for details."
-        )
+        doctor_message = "An appointment update has been recorded for your patient.\n\n" + _notification_details(event_type, detail)
         doctor_title = {
             "AppointmentBooked": "New appointment booked",
             "AppointmentRescheduled": "Appointment rescheduled",
@@ -881,7 +917,14 @@ def _dispatch_one(event: dict):
             "ConsultationCompleted": "Consultation marked completed",
             "WaitlistOfferAccepted": "Reserved appointment confirmed",
         }[event_type]
-        results.append(_dispatch_recipient(event_type, detail, "doctor", int(doctor_id), doctor_title, doctor_message, sns))
+        try:
+            results.append(_dispatch_recipient(event_type, detail, "doctor", int(doctor_id), doctor_title, doctor_message, sns))
+        except Exception as exc:
+            LOG.exception("DOCTOR_NOTIFICATION_FAILED")
+            errors.append(exc)
+
+    if errors:
+        raise RuntimeError("One or more recipients require notification retry") from errors[0]
 
     if not results:
         _error("INVALID_NOTIFICATION_EVENT", "event has no eligible recipient")
