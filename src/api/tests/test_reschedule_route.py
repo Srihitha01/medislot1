@@ -31,6 +31,10 @@ class FakeCursor:
         normalized = " ".join(sql.lower().split())
         if normalized.startswith("select appointment_id"):
             self._row = dict(self.appointment)
+        elif normalized.startswith("select consultation_type_id, name, fee_amount from consultation_types"):
+            self._row = {"consultation_type_id": params[0], "name": "Standard" if params[0] == 3 else "Premium", "fee_amount": "500.00" if params[0] == 3 else "800.00"}
+        elif normalized.startswith("select name from consultation_types"):
+            self._row = {"name": "Standard"}
         elif normalized.startswith("update appointments"):
             self.rowcount = 1
             self.appointment["reschedule_in_progress"] = 1
@@ -78,6 +82,7 @@ class RescheduleRouteTests(unittest.TestCase):
             "slot_id": "7#3#original",
             "slot_start_utc": self.original_start.replace(tzinfo=None),
             "slot_end_utc": (self.original_start + timedelta(minutes=30)).replace(tzinfo=None),
+            "fee_amount": "500.00",
             "status": "confirmed",
             "reschedule_count": 0,
             "last_reschedule_id": None,
@@ -128,6 +133,8 @@ class RescheduleRouteTests(unittest.TestCase):
         self.assertEqual(state["originalSlotId"], "7#3#original")
         self.assertEqual(state["targetSlotId"], "7#3#target")
         self.assertEqual(state["rescheduleCount"], 1)
+        self.assertEqual(state["originalFee"], "500.00")
+        self.assertEqual(state["targetFee"], "500.00")
         self.assertEqual(self.appointment["reschedule_in_progress"], 1)
 
     def test_doctor_cannot_start_patient_reschedule(self):
