@@ -187,7 +187,7 @@ input:focus,select:focus,textarea:focus,input:focus-visible{border-color:#5a3fd6
         <button type="submit">Create {{ role }} account</button>
     </form>
 
-    <p class="foot">Already registered? <a href="{{ url_for('login') }}">Log in</a></p>
+    <p class="foot">Already registered? <a href="{{ url_for('doctor_login' if role == 'doctor' else 'patient_login') }}">Log in</a></p>
 </div>
 </body>
 </html>

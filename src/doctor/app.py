@@ -168,12 +168,12 @@ def doctor_required(function):
     def wrapped(*args, **kwargs):
 
         if not session.get("access_token"):
-            return redirect(url_for("login"))
+            return redirect(url_for("doctor_login"))
 
         if session.get("role") != "doctor":
             session.clear()
             flash("Doctor access is required.", "error")
-            return redirect(url_for("login"))
+            return redirect(url_for("doctor_login"))
 
         return function(*args, **kwargs)
 
@@ -220,15 +220,18 @@ def welcome():
 
 
 @app.route("/login", methods=["GET", "POST"])
-@app.route("/doctor/login", methods=["GET", "POST"])
-@app.route("/patient/login", methods=["GET", "POST"])
+@app.route("/doctor/login", methods=["GET", "POST"], endpoint="doctor_login")
+@app.route("/patient/login", methods=["GET", "POST"], endpoint="patient_login")
 def login():
     requested_role = "patient" if request.path.startswith("/patient/") else (
         "doctor" if request.path.startswith("/doctor/") else None
     )
 
     if session.get("access_token"):
-        return redirect(url_for("patient_dashboard" if session.get("role") == "patient" else "dashboard"))
+        if requested_role and session.get("role") != requested_role:
+            session.clear()
+        else:
+            return redirect(url_for("patient_dashboard" if session.get("role") == "patient" else "dashboard"))
 
     if request.method == "POST":
 
@@ -388,7 +391,7 @@ def register_doctor():
         f"{message} After logging in, upload your photo from the Profile page.",
         "success",
     )
-    return redirect(url_for("login"))
+    return redirect(url_for("doctor_login"))
 
 
 @app.route("/register/patient", methods=["GET", "POST"])
@@ -473,7 +476,7 @@ def patient_required(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
         if not session.get("access_token"):
-            return redirect(url_for("login"))
+            return redirect(url_for("patient_login"))
         if session.get("role") != "patient":
             return redirect(url_for("dashboard"))
         return function(*args, **kwargs)

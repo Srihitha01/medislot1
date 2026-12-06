@@ -296,6 +296,19 @@ def register_user(data):
     try:
         with connection.cursor() as cursor:
 
+            # Check the medical licence first, without exposing account details.
+            if role == "doctor" and data.get("licenseNumber"):
+                cursor.execute(
+                    "SELECT user_id FROM doctors WHERE license_number = %s LIMIT 1",
+                    (str(data["licenseNumber"]).strip(),),
+                )
+                if cursor.fetchone():
+                    connection.rollback()
+                    return {
+                        "statusCode": 409,
+                        "body": json.dumps({"message": "This medical licence number is already registered."}),
+                    }
+
             # Check whether the email already exists.
             cursor.execute(
                 """
@@ -431,12 +444,17 @@ def register_user(data):
     except pymysql.err.IntegrityError as exc:
         connection.rollback()
 
-        # Duplicate email or another database constraint.
+        # Handle concurrent duplicate inserts without exposing database details.
         if exc.args and exc.args[0] == 1062:
+            detail = str(exc.args[1]).lower() if len(exc.args) > 1 else ""
+            message = ("This medical licence number is already registered."
+                       if "uq_doctors_license" in detail else
+                       "Email is already registered" if "email" in detail else
+                       "Already registered.")
             return {
                 "statusCode": 409,
                 "body": json.dumps({
-                    "message": "Email is already registered"
+                    "message": message
                 })
             }
 
