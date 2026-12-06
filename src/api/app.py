@@ -2619,12 +2619,17 @@ def _normalise_consultation_name(name):
 
 
 def _validate_consultation_rules(name, duration, capacity):
-    """Health Camp Session is a 60-minute group session for 2 to 10 patients."""
+    """Health Camp Session is a 60-minute group session for 2 to 10 patients.
+
+    Every other consultation type is one-to-one, so its capacity must be 1.
+    """
     if _normalise_consultation_name(name) == HEALTH_CAMP_NAME:
         if duration != HEALTH_CAMP_DURATION_MIN:
             raise ValueError("Health Camp Session must be exactly 60 minutes")
         if not HEALTH_CAMP_MIN_CAPACITY <= capacity <= HEALTH_CAMP_MAX_CAPACITY:
             raise ValueError("Health Camp Session capacity must be between 2 and 10")
+    elif capacity != 1:
+        raise ValueError("Capacity must be 1 for every consultation type except Health Camp Session")
 
 
 _REFUND_POLICY_CACHE = {}

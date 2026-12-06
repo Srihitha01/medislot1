@@ -2288,7 +2288,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
             <div class="field"><label for="consultationName">Consultation name</label><input id="consultationName" maxlength="40" placeholder="quick, standard, detailed, video, in_person, health camp session" required></div>
             <div class="field"><label for="consultationDuration">Duration (minutes)</label><input id="consultationDuration" type="number" min="5" max="180" value="30" required></div>
             <div class="field"><label for="consultationFee">Fee (INR)</label><input id="consultationFee" type="number" min="0" max="99999999.99" step="0.01" value="0" required></div>
-            <div class="field"><label for="consultationCapacity">Capacity</label><input id="consultationCapacity" type="number" min="1" max="50" value="1" required></div>
+            <div class="field"><label for="consultationCapacity">Capacity</label><input id="consultationCapacity" type="number" min="1" max="1" value="1" required></div>
           </div>
           <div class="form-actions">
             <button class="btn" type="submit" id="saveConsultationButton">Add consultation type</button>
@@ -3212,7 +3212,9 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
         const capacity = $("consultationCapacity");
         const duration = $("consultationDuration");
         capacity.min = isCamp ? 2 : 1;
-        capacity.max = isCamp ? 10 : 50;
+        capacity.max = isCamp ? 10 : 1;
+        capacity.readOnly = !isCamp;
+        if (!isCamp) capacity.value = 1;
         duration.min = isCamp ? 60 : 5;
         duration.max = isCamp ? 60 : 180;
         if (isCamp) {

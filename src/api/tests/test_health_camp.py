@@ -26,6 +26,16 @@ def test_name_matching_ignores_case_and_extra_spaces():
         _validate_consultation_rules("  Health   Camp SESSION ", 60, 1)
 
 
-def test_other_consultation_types_are_unchanged():
+def test_other_consultation_types_keep_duration_freedom():
     _validate_consultation_rules("standard", 30, 1)
-    _validate_consultation_rules("video", 45, 20)
+    _validate_consultation_rules("video", 45, 1)
+
+
+@pytest.mark.parametrize("capacity", [2, 3, 50])
+def test_other_consultation_types_must_have_capacity_1(capacity):
+    with pytest.raises(ValueError):
+        _validate_consultation_rules("video consultation", 30, capacity)
+
+
+def test_other_consultation_types_accept_capacity_1():
+    _validate_consultation_rules("video consultation", 30, 1)
