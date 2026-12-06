@@ -289,6 +289,11 @@ def register_user(data):
     password = validated["password"]
     role = validated["role"]
 
+    if role == "doctor":
+        license_number = data.get("licenseNumber")
+        if not isinstance(license_number, str) or not re.fullmatch(r"TSMC-D[0-9]{4}", license_number.strip()):
+            raise ValueError("Invalid medical licence number. Use TSMC-D followed by exactly four digits (e.g. TSMC-D1003).")
+
     password_hash = hash_password(password)
 
     connection = db()

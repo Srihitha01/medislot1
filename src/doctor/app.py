@@ -352,6 +352,8 @@ def register_doctor():
 
     if not error and not license_number:
         error = "Please enter your medical license number."
+    if not error and not re.fullmatch(r"TSMC-D[0-9]{4}", license_number):
+        error = "Invalid medical licence number. Use TSMC-D followed by exactly four digits (e.g. TSMC-D1003)."
     if not error and not specialisation_id.isdigit():
         error = "Please select your specialisation."
     if not error and hospital_id and not hospital_id.isdigit():

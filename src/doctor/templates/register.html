@@ -122,7 +122,7 @@ input:focus,select:focus,textarea:focus,input:focus-visible{border-color:#5a3fd6
             {% if role == 'doctor' %}
             <div class="field">
                 <label for="license_number">Medical license number</label>
-                <input id="license_number" name="license_number" maxlength="100" required value="{{ form.get('license_number', '') }}">
+                <input id="license_number" name="license_number" maxlength="10" pattern="TSMC-D[0-9]{4}" placeholder="TSMC-D1003" required value="{{ form.get('license_number', '') }}">
             </div>
             <div class="field">
                 <label for="specialisation_id">Specialisation</label>
@@ -186,6 +186,20 @@ input:focus,select:focus,textarea:focus,input:focus-visible{border-color:#5a3fd6
 
         <button type="submit">Create {{ role }} account</button>
     </form>
+    {% if role == 'doctor' %}
+    <script>
+        const licenseInput = document.getElementById("license_number");
+        licenseInput.form.addEventListener("submit", function (event) {
+            licenseInput.value = licenseInput.value.trim();
+            if (!/^TSMC-D[0-9]{4}$/.test(licenseInput.value)) {
+                event.preventDefault();
+                licenseInput.setCustomValidity("Invalid medical licence number. Use TSMC-D followed by exactly four digits (e.g. TSMC-D1003).");
+                licenseInput.reportValidity();
+            }
+        });
+        licenseInput.addEventListener("input", () => licenseInput.setCustomValidity(""));
+    </script>
+    {% endif %}
 
     <p class="foot">Already registered? <a href="{{ url_for('doctor_login' if role == 'doctor' else 'patient_login') }}">Log in</a></p>
 </div>
