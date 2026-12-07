@@ -1701,7 +1701,7 @@ Resources:
         - Name: TableName
           Value: !Sub "medislot-${Environment}-slots"
         - Name: Operation
-          Value: !Sub "GetItem"
+          Value: "GetItem"
   DynamoUpdateItemAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -1724,7 +1724,7 @@ Resources:
         - Name: TableName
           Value: !Sub "medislot-${Environment}-slots"
         - Name: Operation
-          Value: !Sub "UpdateItem"
+          Value: "UpdateItem"
   DynamoTransactWriteItemsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -1747,7 +1747,7 @@ Resources:
         - Name: TableName
           Value: !Sub "medislot-${Environment}-slots"
         - Name: Operation
-          Value: !Sub "TransactWriteItems"
+          Value: "TransactWriteItems"
 
 Outputs:
   OperationsTopicArn:
