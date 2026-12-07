@@ -1390,7 +1390,941 @@ Resources:
     Properties:
       DashboardName: !If [IsDev, medislot-operations, !Sub "medislot-operations-${Environment}"]
       DashboardBody: !Sub |
-        {"widgets": [{"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {"title": "Booking activity", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Bookings", "BookingsCreated", "Environment", "${Environment}"], ["MediSlot/Bookings", "BookingConflictRetries", "Environment", "${Environment}"], ["MediSlot/Bookings", "BookingConditionalConflicts", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistJoined", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistLeft", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistOffersClaimed", "Environment", "${Environment}"]]}}, {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {"title": "Cancellation tiers", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "FULL"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "PARTIAL_75"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "PARTIAL_50"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "NONE"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "DOCTOR_FULL"]]}}, {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {"title": "Workflow activity", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Workflow", "ReschedulesCompensated", "Environment", "${Environment}"], ["MediSlot/Workflow", "ReschedulesCompleted", "Environment", "${Environment}"], ["MediSlot/Workflow", "WaitlistPromotions", "Environment", "${Environment}"], ["MediSlot/Workflow", "OffersExpired", "Environment", "${Environment}"], ["MediSlot/Workflow", "NotificationsDispatched", "Environment", "${Environment}"], ["MediSlot/Workflow", "NotificationsFailed", "Environment", "${Environment}"]]}}, {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {"title": "Lambda errors", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-app-router"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-workflow-dispatch"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-notification-consumer"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-waitlist-consumer"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-finalize-reschedule"]]}}, {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {"title": "Dead letters", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-notification-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-waitlist-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-lambda-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-application-dlq"]]}}, {"type": "metric", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {"title": "Reschedule executions", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/States", "ExecutionsSucceeded", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsFailed", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsTimedOut", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsAborted", "StateMachineArn", "${RescheduleStateMachine}"]]}}, {"type": "metric", "x": 0, "y": 18, "width": 12, "height": 6, "properties": {"title": "Database CPU", "region": "${AWS::Region}", "period": 300, "stat": "Average", "metrics": [["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "medislot-${Environment}-mysql"]]}}, {"type": "metric", "x": 12, "y": 18, "width": 12, "height": 6, "properties": {"title": "DynamoDB throttling", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "GetItem"], ["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "UpdateItem"], ["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "TransactWriteItems"]]}}, {"type": "metric", "x": 0, "y": 24, "width": 12, "height": 6, "properties": {"title": "Queue age", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "metrics": [["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "medislot-${Environment}-notification-queue"], ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "medislot-${Environment}-waitlist-queue"]]}}, {"type": "metric", "x": 12, "y": 24, "width": 12, "height": 6, "properties": {"title": "API errors", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/ApiGateway", "5XXError", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"], ["AWS/ApiGateway", "4XXError", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"]]}}, {"type": "metric", "x": 0, "y": 30, "width": 12, "height": 6, "properties": {"title": "API latency", "region": "${AWS::Region}", "period": 300, "stat": "p95", "metrics": [["AWS/ApiGateway", "Latency", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"]]}}]}
+        {
+          "widgets": [
+            {
+              "type": "text",
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 2,
+              "properties": {
+                "markdown": "# MediSlot operations | ${Environment}\nAPI and Lambda health \u2022 Business metrics \u2022 Workflow, queues and databases"
+              }
+            },
+            {
+              "type": "alarm",
+              "x": 0,
+              "y": 2,
+              "width": 24,
+              "height": 6,
+              "properties": {
+                "title": "Alarm status (all six categories)",
+                "alarms": [
+                  "${ApiErrorsAlarm.Arn}",
+                  "${LambdaAppRouterAlarm.Arn}",
+                  "${LambdaWorkflowDispatchAlarm.Arn}",
+                  "${LambdaNotificationConsumerAlarm.Arn}",
+                  "${LambdaWaitlistConsumerAlarm.Arn}",
+                  "${LambdaFinalizeRescheduleAlarm.Arn}",
+                  "${LambdaExpireWaitlistOffersAlarm.Arn}",
+                  "${DlqNotificationDlqAlarm.Arn}",
+                  "${DlqWaitlistDlqAlarm.Arn}",
+                  "${DlqLambdaDlqAlarm.Arn}",
+                  "${DlqApplicationDlqAlarm.Arn}",
+                  "${SagaExecutionsFailedAlarm.Arn}",
+                  "${SagaExecutionsTimedOutAlarm.Arn}",
+                  "${SagaExecutionsAbortedAlarm.Arn}",
+                  "${DatabaseCpuAlarm.Arn}",
+                  "${DynamoGetItemAlarm.Arn}",
+                  "${DynamoUpdateItemAlarm.Arn}",
+                  "${DynamoTransactWriteItemsAlarm.Arn}"
+                ],
+                "sortBy": "stateUpdatedTimestamp",
+                "states": [
+                  "ALARM",
+                  "INSUFFICIENT_DATA",
+                  "OK"
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "x": 0,
+              "y": 8,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "## API Gateway"
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Requests",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/ApiGateway",
+                    "Count",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 0,
+              "y": 9,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "x": 8,
+              "y": 9,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "title": "API errors",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/ApiGateway",
+                    "5XXError",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}"
+                  ],
+                  [
+                    "AWS/ApiGateway",
+                    "4XXError",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Latency p50 / p95 / p99",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/ApiGateway",
+                    "Latency",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}",
+                    {
+                      "stat": "p50",
+                      "label": "p50"
+                    }
+                  ],
+                  [
+                    "AWS/ApiGateway",
+                    "Latency",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}",
+                    {
+                      "stat": "p95",
+                      "label": "p95"
+                    }
+                  ],
+                  [
+                    "AWS/ApiGateway",
+                    "Latency",
+                    "ApiName",
+                    "medislot-${Environment}-application-api",
+                    "Stage",
+                    "${Environment}",
+                    {
+                      "stat": "p99",
+                      "label": "p99"
+                    }
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 9,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "text",
+              "x": 0,
+              "y": 15,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "## Lambda health"
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Invocations",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-app-router"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-workflow-dispatch"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-notification-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-waitlist-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-finalize-reschedule"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-expire-waitlist-offers"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-reminder-dispatcher"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Invocations",
+                    "FunctionName",
+                    "medislot-${Environment}-no-show-sweeper"
+                  ]
+                ]
+              },
+              "x": 0,
+              "y": 16,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Errors",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-app-router"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-workflow-dispatch"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-notification-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-waitlist-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-finalize-reschedule"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-expire-waitlist-offers"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-reminder-dispatcher"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "medislot-${Environment}-no-show-sweeper"
+                  ]
+                ]
+              },
+              "x": 8,
+              "y": 16,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Duration p95",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "p95",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-app-router"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-workflow-dispatch"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-notification-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-waitlist-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-finalize-reschedule"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-expire-waitlist-offers"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-reminder-dispatcher"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Duration",
+                    "FunctionName",
+                    "medislot-${Environment}-no-show-sweeper"
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 16,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Throttles",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-app-router"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-workflow-dispatch"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-notification-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-waitlist-consumer"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-finalize-reschedule"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-expire-waitlist-offers"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-reminder-dispatcher"
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Throttles",
+                    "FunctionName",
+                    "medislot-${Environment}-no-show-sweeper"
+                  ]
+                ]
+              },
+              "x": 0,
+              "y": 22,
+              "width": 24,
+              "height": 6
+            },
+            {
+              "type": "text",
+              "x": 0,
+              "y": 28,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "## Business metrics"
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Bookings created",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Bookings",
+                    "BookingsCreated",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 0,
+              "y": 29,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Booking conflicts",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Bookings",
+                    "BookingConflictRetries",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Bookings",
+                    "BookingConditionalConflicts",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 8,
+              "y": 29,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Waitlist activity",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Bookings",
+                    "WaitlistJoined",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Bookings",
+                    "WaitlistLeft",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Bookings",
+                    "WaitlistOffersClaimed",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 29,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 35,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Cancellation tiers",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Appointments",
+                    "CancellationsByTier",
+                    "Environment",
+                    "${Environment}",
+                    "Tier",
+                    "FULL"
+                  ],
+                  [
+                    "MediSlot/Appointments",
+                    "CancellationsByTier",
+                    "Environment",
+                    "${Environment}",
+                    "Tier",
+                    "PARTIAL_75"
+                  ],
+                  [
+                    "MediSlot/Appointments",
+                    "CancellationsByTier",
+                    "Environment",
+                    "${Environment}",
+                    "Tier",
+                    "PARTIAL_50"
+                  ],
+                  [
+                    "MediSlot/Appointments",
+                    "CancellationsByTier",
+                    "Environment",
+                    "${Environment}",
+                    "Tier",
+                    "NONE"
+                  ],
+                  [
+                    "MediSlot/Appointments",
+                    "CancellationsByTier",
+                    "Environment",
+                    "${Environment}",
+                    "Tier",
+                    "DOCTOR_FULL"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Reschedules",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Workflow",
+                    "ReschedulesCompensated",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Workflow",
+                    "ReschedulesCompleted",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 12,
+              "y": 35,
+              "width": 12,
+              "height": 6
+            },
+            {
+              "type": "text",
+              "x": 0,
+              "y": 41,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "## Workflow and notifications"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 42,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "title": "Reschedule executions",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/States",
+                    "ExecutionsSucceeded",
+                    "StateMachineArn",
+                    "${RescheduleStateMachine}"
+                  ],
+                  [
+                    "AWS/States",
+                    "ExecutionsFailed",
+                    "StateMachineArn",
+                    "${RescheduleStateMachine}"
+                  ],
+                  [
+                    "AWS/States",
+                    "ExecutionsTimedOut",
+                    "StateMachineArn",
+                    "${RescheduleStateMachine}"
+                  ],
+                  [
+                    "AWS/States",
+                    "ExecutionsAborted",
+                    "StateMachineArn",
+                    "${RescheduleStateMachine}"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Waitlist promotions and expirations",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Workflow",
+                    "WaitlistPromotions",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Workflow",
+                    "OffersExpired",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 8,
+              "y": 42,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Notifications sent / failed",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "MediSlot/Workflow",
+                    "NotificationsDispatched",
+                    "Environment",
+                    "${Environment}"
+                  ],
+                  [
+                    "MediSlot/Workflow",
+                    "NotificationsFailed",
+                    "Environment",
+                    "${Environment}"
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 42,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 48,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "title": "Dead letters",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Maximum",
+                "metrics": [
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-notification-dlq"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-waitlist-dlq"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-lambda-dlq"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-application-dlq"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8,
+              "y": 48,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "title": "Queue age",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Maximum",
+                "metrics": [
+                  [
+                    "AWS/SQS",
+                    "ApproximateAgeOfOldestMessage",
+                    "QueueName",
+                    "medislot-${Environment}-notification-queue"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateAgeOfOldestMessage",
+                    "QueueName",
+                    "medislot-${Environment}-waitlist-queue"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Queue depth",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Maximum",
+                "metrics": [
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-notification-queue"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-waitlist-queue"
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 48,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "text",
+              "x": 0,
+              "y": 54,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "## Database health"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 55,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "title": "Database CPU",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Average",
+                "metrics": [
+                  [
+                    "AWS/RDS",
+                    "CPUUtilization",
+                    "DBInstanceIdentifier",
+                    "medislot-${Environment}-mysql"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "RDS free storage",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Minimum",
+                "metrics": [
+                  [
+                    "AWS/RDS",
+                    "FreeStorageSpace",
+                    "DBInstanceIdentifier",
+                    "medislot-${Environment}-mysql"
+                  ]
+                ]
+              },
+              "x": 8,
+              "y": 55,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "Database connections",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Average",
+                "metrics": [
+                  [
+                    "AWS/RDS",
+                    "DatabaseConnections",
+                    "DBInstanceIdentifier",
+                    "medislot-${Environment}-mysql"
+                  ]
+                ]
+              },
+              "x": 16,
+              "y": 55,
+              "width": 8,
+              "height": 6
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 61,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "DynamoDB throttling",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/DynamoDB",
+                    "ThrottledRequests",
+                    "TableName",
+                    "medislot-${Environment}-slots",
+                    "Operation",
+                    "GetItem"
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ThrottledRequests",
+                    "TableName",
+                    "medislot-${Environment}-slots",
+                    "Operation",
+                    "UpdateItem"
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ThrottledRequests",
+                    "TableName",
+                    "medislot-${Environment}-slots",
+                    "Operation",
+                    "TransactWriteItems"
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "properties": {
+                "title": "DynamoDB consumed capacity",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedReadCapacityUnits",
+                    "TableName",
+                    "medislot-${Environment}-slots"
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "medislot-${Environment}-slots"
+                  ]
+                ]
+              },
+              "x": 12,
+              "y": 61,
+              "width": 12,
+              "height": 6
+            }
+          ]
+        }
   ApiErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
