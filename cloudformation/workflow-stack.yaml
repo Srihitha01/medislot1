@@ -45,14 +45,22 @@ Parameters:
     MaxValue: 240
   ApiVpcId:
     Type: String
-    Default: vpc-063033e16e5ba9274
   ApiLambdaSubnetIds:
     Type: CommaDelimitedList
-    Default: subnet-0b7abb89a9ba17b05,subnet-0a0b129b0bdfac193
   ApiLambdaSecurityGroupId:
     Type: String
-    Default: sg-0901630d31d2d99f2
 
+  OperationsEmail:
+    Type: String
+    Default: ''
+    Description: Optional operations email; subscription requires confirmation.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 100
+    MinValue: 1
+Conditions:
+  IsDev: !Equals [!Ref Environment, dev]
+  HasOperationsEmail: !Not [!Equals [!Ref OperationsEmail, '']]
 Resources:
   DoctorNotificationsTopic:
     Type: AWS::SNS::Topic
@@ -79,6 +87,11 @@ Resources:
   WorkflowLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-workflow-lambda-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -91,6 +104,13 @@ Resources:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
         - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
       Policies:
+        - PolicyName: PublishTracing
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [xray:PutTraceSegments, xray:PutTelemetryRecords, xray:GetSamplingRules, xray:GetSamplingTargets, xray:GetSamplingStatisticSummaries]
+                Resource: '*'
         - PolicyName: WorkflowDataAndMessaging
           PolicyDocument:
             Version: '2012-10-17'
@@ -150,7 +170,7 @@ Resources:
                   StringEquals:
                     cloudwatch:namespace: MediSlot/Workflow
               - Effect: Allow
-                Action: [kms:Decrypt, kms:Encrypt, kms:GenerateDataKey, kms:DescribeKey, kms:ReEncrypt*]
+                Action: [kms:Decrypt, kms:Encrypt, kms:GenerateDataKey, kms:DescribeKey, kms:ReEncryptFrom, kms:ReEncryptTo]
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
@@ -162,6 +182,11 @@ Resources:
           - id: CKV_AWS_27
             comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-lambda-dlq
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
@@ -176,7 +201,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-workflow-dispatch
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.dispatch_outbox
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -223,7 +255,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-claim-reschedule-target
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.claim_target
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -268,7 +307,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-update-rescheduled-appointment
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.update_appointment
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -313,7 +359,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-confirm-reschedule-target
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.confirm_target_claim
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -358,7 +411,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-release-reschedule-original
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.release_original
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -403,7 +463,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-restore-reschedule-original
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.restore_original
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -448,7 +515,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-revert-rescheduled-appointment
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.revert_appointment
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -493,7 +567,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-compensate-reschedule-target
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.compensate_target
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -538,7 +619,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-finalize-reschedule
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.finalize_reschedule
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -581,6 +669,11 @@ Resources:
           - id: CKV_AWS_27
             comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-notification-dlq
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
@@ -593,6 +686,11 @@ Resources:
           - id: CKV_AWS_27
             comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-notification-queue
       VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
@@ -609,6 +707,11 @@ Resources:
           - id: CKV_AWS_27
             comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-waitlist-dlq
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
@@ -621,6 +724,11 @@ Resources:
           - id: CKV_AWS_27
             comment: Queue is encrypted at rest with SQS-managed SSE (SqsManagedSseEnabled true). Checkov only recognises KmsMasterKeyId; a customer key is not used because EventBridge delivers to this queue and the shared key policy is not managed here.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-waitlist-queue
       VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
@@ -639,7 +747,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-notification-consumer
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.dispatch_notification
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -685,6 +800,11 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -692,6 +812,8 @@ Resources:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       FunctionName: !Sub medislot-${Environment}-waitlist-consumer
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.waitlist_event_consumer
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -730,6 +852,11 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -737,6 +864,8 @@ Resources:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
       FunctionName: !Sub medislot-${Environment}-expire-waitlist-offers
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.expire_offers
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -775,7 +904,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-reminder-dispatcher
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.reminder_dispatcher
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -820,7 +956,14 @@ Resources:
           - id: CKV_AWS_115
             comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-no-show-sweeper
+      TracingConfig:
+        Mode: Active
       Runtime: python3.12
       Handler: handlers.no_show_sweeper
       Role: !GetAtt WorkflowLambdaRole.Arn
@@ -930,6 +1073,11 @@ Resources:
   StepFunctionsRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-reschedule-sfn-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -938,6 +1086,13 @@ Resources:
             Principal: {Service: states.amazonaws.com}
             Action: sts:AssumeRole
       Policies:
+        - PolicyName: PublishTracing
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [xray:PutTraceSegments, xray:PutTelemetryRecords, xray:GetSamplingRules, xray:GetSamplingTargets, xray:GetSamplingStatisticSummaries]
+                Resource: '*'
         - PolicyName: InvokeRescheduleTasks
           PolicyDocument:
             Version: '2012-10-17'
@@ -957,7 +1112,14 @@ Resources:
   RescheduleStateMachine:
     Type: AWS::StepFunctions::StateMachine
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       StateMachineName: !Sub medislot-${Environment}-reschedule-saga
+      TracingConfiguration:
+        Enabled: true
       StateMachineType: STANDARD
       RoleArn: !GetAtt StepFunctionsRole.Arn
       DefinitionString: !Sub |
@@ -1039,6 +1201,11 @@ Resources:
   SchedulerRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-scheduler-invoke-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -1110,6 +1277,11 @@ Resources:
   StatesEndpointSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       GroupDescription: HTTPS from the API Lambda to the Step Functions endpoint
       VpcId: !Ref ApiVpcId
       SecurityGroupIngress:
@@ -1122,6 +1294,11 @@ Resources:
   StatesVpcEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       VpcEndpointType: Interface
       ServiceName: !Sub com.amazonaws.${AWS::Region}.states
       VpcId: !Ref ApiVpcId
@@ -1129,7 +1306,452 @@ Resources:
       SecurityGroupIds: [!Ref StatesEndpointSecurityGroup]
       PrivateDnsEnabled: true
 
+  OperationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub medislot-${Environment}-operations
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+  OperationsSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasOperationsEmail
+    Properties:
+      TopicArn: !Ref OperationsTopic
+      Protocol: email
+      Endpoint: !Ref OperationsEmail
+  OperationsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref OperationsTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudwatch.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref OperationsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:medislot-${Environment}-*
+  OperationsBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasOperationsEmail
+    Properties:
+      Budget:
+        BudgetName: !Sub medislot-${Environment}-monthly
+        BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        CostFilters:
+          TagKeyValue: ['user:Project$MediSlot']
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE}
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref OperationsEmail}
+        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref OperationsEmail}
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !If [IsDev, medislot-operations, !Sub "medislot-operations-${Environment}"]
+      DashboardBody: !Sub |
+        {"widgets": [{"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {"title": "Booking activity", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Bookings", "BookingsCreated", "Environment", "${Environment}"], ["MediSlot/Bookings", "BookingConflictRetries", "Environment", "${Environment}"], ["MediSlot/Bookings", "BookingConditionalConflicts", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistJoined", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistLeft", "Environment", "${Environment}"], ["MediSlot/Bookings", "WaitlistOffersClaimed", "Environment", "${Environment}"]]}}, {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {"title": "Cancellation tiers", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "FULL"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "PARTIAL_75"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "PARTIAL_50"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "NONE"], ["MediSlot/Appointments", "CancellationsByTier", "Environment", "${Environment}", "Tier", "DOCTOR_FULL"]]}}, {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {"title": "Workflow activity", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["MediSlot/Workflow", "ReschedulesCompensated", "Environment", "${Environment}"], ["MediSlot/Workflow", "ReschedulesCompleted", "Environment", "${Environment}"], ["MediSlot/Workflow", "WaitlistPromotions", "Environment", "${Environment}"], ["MediSlot/Workflow", "OffersExpired", "Environment", "${Environment}"], ["MediSlot/Workflow", "NotificationsDispatched", "Environment", "${Environment}"], ["MediSlot/Workflow", "NotificationsFailed", "Environment", "${Environment}"]]}}, {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {"title": "Lambda errors", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-app-router"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-workflow-dispatch"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-notification-consumer"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-waitlist-consumer"], ["AWS/Lambda", "Errors", "FunctionName", "medislot-${Environment}-finalize-reschedule"]]}}, {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {"title": "Dead letters", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-notification-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-waitlist-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-lambda-dlq"], ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "medislot-${Environment}-application-dlq"]]}}, {"type": "metric", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {"title": "Reschedule executions", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/States", "ExecutionsSucceeded", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsFailed", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsTimedOut", "StateMachineArn", "${RescheduleStateMachine}"], ["AWS/States", "ExecutionsAborted", "StateMachineArn", "${RescheduleStateMachine}"]]}}, {"type": "metric", "x": 0, "y": 18, "width": 12, "height": 6, "properties": {"title": "Database CPU", "region": "${AWS::Region}", "period": 300, "stat": "Average", "metrics": [["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "medislot-${Environment}-mysql"]]}}, {"type": "metric", "x": 12, "y": 18, "width": 12, "height": 6, "properties": {"title": "DynamoDB throttling", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "GetItem"], ["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "UpdateItem"], ["AWS/DynamoDB", "ThrottledRequests", "TableName", "medislot-${Environment}-slots", "Operation", "TransactWriteItems"]]}}, {"type": "metric", "x": 0, "y": 24, "width": 12, "height": 6, "properties": {"title": "Queue age", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "metrics": [["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "medislot-${Environment}-notification-queue"], ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "medislot-${Environment}-waitlist-queue"]]}}, {"type": "metric", "x": 12, "y": 24, "width": 12, "height": 6, "properties": {"title": "API errors", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "metrics": [["AWS/ApiGateway", "5XXError", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"], ["AWS/ApiGateway", "4XXError", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"]]}}, {"type": "metric", "x": 0, "y": 30, "width": 12, "height": 6, "properties": {"title": "API latency", "region": "${AWS::Region}", "period": 300, "stat": "p95", "metrics": [["AWS/ApiGateway", "Latency", "ApiName", "medislot-${Environment}-application-api", "Stage", "${Environment}"]]}}]}
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-apierrors
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "medislot-${Environment}-application-api"
+        - Name: Stage
+          Value: !Sub "${Environment}"
+  LambdaAppRouterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdaapprouter
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-app-router"
+  LambdaWorkflowDispatchAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdaworkflowdispatch
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-workflow-dispatch"
+  LambdaNotificationConsumerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdanotificationconsumer
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-notification-consumer"
+  LambdaWaitlistConsumerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdawaitlistconsumer
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-waitlist-consumer"
+  LambdaFinalizeRescheduleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdafinalizereschedule
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-finalize-reschedule"
+  LambdaExpireWaitlistOffersAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-lambdaexpirewaitlistoffers
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "medislot-${Environment}-expire-waitlist-offers"
+  DlqNotificationDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dlqnotificationdlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !Sub "medislot-${Environment}-notification-dlq"
+  DlqWaitlistDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dlqwaitlistdlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !Sub "medislot-${Environment}-waitlist-dlq"
+  DlqLambdaDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dlqlambdadlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !Sub "medislot-${Environment}-lambda-dlq"
+  DlqApplicationDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dlqapplicationdlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !Sub "medislot-${Environment}-application-dlq"
+  SagaExecutionsFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-sagaexecutionsfailed
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Sub "${RescheduleStateMachine}"
+  SagaExecutionsTimedOutAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-sagaexecutionstimedout
+      Namespace: AWS/States
+      MetricName: ExecutionsTimedOut
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Sub "${RescheduleStateMachine}"
+  SagaExecutionsAbortedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-sagaexecutionsaborted
+      Namespace: AWS/States
+      MetricName: ExecutionsAborted
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Sub "${RescheduleStateMachine}"
+  DatabaseCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-databasecpu
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 80
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Sub "medislot-${Environment}-mysql"
+  DynamoGetItemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dynamogetitem
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: TableName
+          Value: !Sub "medislot-${Environment}-slots"
+        - Name: Operation
+          Value: !Sub "GetItem"
+  DynamoUpdateItemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dynamoupdateitem
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: TableName
+          Value: !Sub "medislot-${Environment}-slots"
+        - Name: Operation
+          Value: !Sub "UpdateItem"
+  DynamoTransactWriteItemsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+      AlarmName: !Sub medislot-${Environment}-dynamotransactwriteitems
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: TableName
+          Value: !Sub "medislot-${Environment}-slots"
+        - Name: Operation
+          Value: !Sub "TransactWriteItems"
+
 Outputs:
+  OperationsTopicArn:
+    Value: !Ref OperationsTopic
   EventBusName:
     Value: !Ref MediSlotEventBus
     Export:

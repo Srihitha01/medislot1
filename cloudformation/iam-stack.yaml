@@ -44,6 +44,11 @@ Resources:
   GitHubActionsDeploymentRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-github-actions-deploy-role
       Description: MediSlot GitHub Actions deployment role
       MaxSessionDuration: 3600
@@ -75,6 +80,30 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              - Sid: ManageOperationsAlarms
+                Effect: Allow
+                Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:DescribeAlarms, cloudwatch:TagResource, cloudwatch:UntagResource, cloudwatch:ListTagsForResource]
+                Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:medislot-${Environment}-*
+              - Sid: ManageOperationsDashboard
+                Effect: Allow
+                Action: [cloudwatch:PutDashboard, cloudwatch:GetDashboard, cloudwatch:DeleteDashboards]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/medislot-operations
+                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/medislot-operations-${Environment}
+              - Sid: ManageOperationsTopics
+                Effect: Allow
+                Action: [sns:CreateTopic, sns:DeleteTopic, sns:GetTopicAttributes, sns:SetTopicAttributes, sns:TagResource, sns:UntagResource, sns:Subscribe, sns:ListSubscriptionsByTopic]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-operations
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-doctor-notifications
+              - Sid: ManageOperationsSubscription
+                Effect: Allow
+                Action: [sns:Unsubscribe, sns:GetSubscriptionAttributes, sns:SetSubscriptionAttributes]
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-operations:*
+              - Sid: ManageOperationsBudget
+                Effect: Allow
+                Action: [budgets:ViewBudget, budgets:ModifyBudget]
+                Resource: !Sub arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/medislot-${Environment}-monthly
               - Sid: ManageMediSlotDynamoDBTables
                 Effect: Allow
                 Action:
@@ -506,6 +535,11 @@ Resources:
   RegisterLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-register-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -575,6 +609,11 @@ Resources:
   LoginLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-login-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -625,7 +664,8 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:DescribeKey
-                  - kms:ReEncrypt*
+                  - kms:ReEncryptFrom
+                  - kms:ReEncryptTo
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
@@ -635,6 +675,11 @@ Resources:
   RefreshLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-refresh-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -684,7 +729,8 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:DescribeKey
-                  - kms:ReEncrypt*
+                  - kms:ReEncryptFrom
+                  - kms:ReEncryptTo
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
@@ -694,6 +740,11 @@ Resources:
   LogoutLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-logout-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -741,7 +792,8 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:DescribeKey
-                  - kms:ReEncrypt*
+                  - kms:ReEncryptFrom
+                  - kms:ReEncryptTo
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
@@ -751,6 +803,11 @@ Resources:
   AuthorizerLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-authorizer-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -796,7 +853,8 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:DescribeKey
-                  - kms:ReEncrypt*
+                  - kms:ReEncryptFrom
+                  - kms:ReEncryptTo
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
@@ -806,6 +864,11 @@ Resources:
   ApplicationLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-app-router-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -888,7 +951,8 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:DescribeKey
-                  - kms:ReEncrypt*
+                  - kms:ReEncryptFrom
+                  - kms:ReEncryptTo
                 Resource:
                   Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 

@@ -18,6 +18,8 @@ Resources:
       EnableDnsSupport: true
       EnableDnsHostnames: true
       Tags:
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-vpc
         - Key: Project
@@ -27,6 +29,10 @@ Resources:
     Type: AWS::EC2::InternetGateway
     Properties:
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-igw
 
@@ -46,6 +52,10 @@ Resources:
         - !GetAZs ""
       MapPublicIpOnLaunch: true
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-public-a
 
@@ -59,6 +69,10 @@ Resources:
         - !GetAZs ""
       MapPublicIpOnLaunch: false
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-private-a
 
@@ -72,6 +86,10 @@ Resources:
         - !GetAZs ""
       MapPublicIpOnLaunch: false
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-private-b
 
@@ -80,6 +98,10 @@ Resources:
     Properties:
       VpcId: !Ref MediSlotVPC
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-public-rt
 
@@ -102,6 +124,10 @@ Resources:
     Properties:
       VpcId: !Ref MediSlotVPC
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-private-a-rt
 
@@ -110,6 +136,10 @@ Resources:
     Properties:
       VpcId: !Ref MediSlotVPC
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-private-b-rt
 
@@ -135,6 +165,10 @@ Resources:
           IpProtocol: -1
           CidrIp: 0.0.0.0/0
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-lambda-sg
 
@@ -150,12 +184,21 @@ Resources:
           ToPort: 3306
           SourceSecurityGroupId: !Ref LambdaSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-rds-sg
 
   S3GatewayEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       VpcId: !Ref MediSlotVPC
       ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
       VpcEndpointType: Gateway
@@ -167,6 +210,11 @@ Resources:
   DynamoDBGatewayEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       VpcId: !Ref MediSlotVPC
       ServiceName: !Sub com.amazonaws.${AWS::Region}.dynamodb
       VpcEndpointType: Gateway
@@ -192,6 +240,10 @@ Resources:
           ToPort: 443
           CidrIp: 10.0.0.0/16
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-ssm-endpoint-sg
 
@@ -207,6 +259,10 @@ Resources:
           ToPort: 443
           SourceSecurityGroupId: !Ref LambdaSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-lambda-endpoint-sg
 
@@ -223,6 +279,10 @@ Resources:
       SecurityGroupIds:
         - !Ref LambdaEndpointSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-lambda-endpoint
 
@@ -263,6 +323,10 @@ Resources:
       SecurityGroupIds:
         - !Ref SSMEndpointSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-ssm-endpoint
 
@@ -278,6 +342,10 @@ Resources:
           ToPort: 443
           SourceSecurityGroupId: !Ref LambdaSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-aws-services-endpoint-sg
 
@@ -294,6 +362,10 @@ Resources:
       SecurityGroupIds:
         - !Ref AwsServicesEndpointSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-cloudwatch-monitoring-endpoint
 
@@ -310,6 +382,10 @@ Resources:
       SecurityGroupIds:
         - !Ref AwsServicesEndpointSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-eventbridge-endpoint
 
@@ -326,6 +402,10 @@ Resources:
       SecurityGroupIds:
         - !Ref AwsServicesEndpointSecurityGroup
       Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
         - Key: Name
           Value: !Sub medislot-${Environment}-sns-endpoint
 

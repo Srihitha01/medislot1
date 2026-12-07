@@ -75,6 +75,11 @@ Resources:
   ApplicationApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       LogGroupName: !Sub /aws/apigateway/medislot-${Environment}-application-api
       RetentionInDays: 365
       KmsKeyId:
@@ -96,6 +101,9 @@ Resources:
   MediSlotApplicationApi:
     Type: AWS::Serverless::Api #checkov:skip=CKV_AWS_120:Patient-specific dynamic responses must not be shared or cached.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       Name: !Sub medislot-${Environment}-application-api
       StageName: !Ref Environment
       MergeDefinitions: true
@@ -415,6 +423,9 @@ Resources:
   AppRouterFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled by default for development.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-app-router
       CodeUri: ../src/api/
       Handler: !Ref AppRouterHandler

@@ -83,6 +83,9 @@ Resources:
   RegisterFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-register
       CodeUri: ../src/auth/
       Handler: register/register.lambda_handler
@@ -103,6 +106,9 @@ Resources:
   LoginFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-login
       CodeUri: ../src/auth/
       Handler: login/login.lambda_handler
@@ -123,6 +129,9 @@ Resources:
   RefreshFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-refresh
       CodeUri: ../src/auth/
       Handler: refresh/refresh.lambda_handler
@@ -143,6 +152,9 @@ Resources:
   LogoutFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-logout
       CodeUri: ../src/auth/
       Handler: logout/logout.lambda_handler
@@ -163,6 +175,9 @@ Resources:
   AuthorizerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-authorizer
       CodeUri: ../src/auth/
       Handler: authorizer/authorizer.lambda_handler
@@ -183,6 +198,9 @@ Resources:
   SchemaInitializerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled because the account unreserved concurrency quota is at its minimum.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-schema-init
       Description: Initializes the MySQL schema from the repository schema.sql file
       CodeUri: ../src/auth/
@@ -216,6 +234,9 @@ Resources:
   ReferenceDataFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development because the account unreserved concurrency quota is constrained.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-reference-data
       CodeUri: ../src/auth/
       Handler: reference/reference.lambda_handler
@@ -236,6 +257,11 @@ Resources:
   SlotMaterializerDeadLetterQueue:
     Type: AWS::SQS::Queue
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       QueueName: !Sub medislot-${Environment}-slot-materializer-dlq
       MessageRetentionPeriod: 1209600
       KmsMasterKeyId: alias/aws/sqs
@@ -244,6 +270,11 @@ Resources:
   SlotMaterializerRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
       RoleName: !Sub medislot-${Environment}-slot-materializer-role
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -295,6 +326,9 @@ Resources:
   SlotMaterializerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development because the account unreserved concurrency quota is constrained.
     Properties:
+      Tags:
+        Project: MediSlot
+        Environment: !Ref Environment
       FunctionName: !Sub medislot-${Environment}-slot-materializer
       Description: Builds and reconciles the next 30 days of doctor appointment slots
       CodeUri: ../src/slots/materializer/

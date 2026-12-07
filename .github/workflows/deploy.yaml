@@ -1267,6 +1267,8 @@ jobs:
         env:
           ARTIFACT_BUCKET: ${{ needs.deploy_network.outputs.artifact_bucket }}
           TOPIC_ARN: ${{ steps.values.outputs.topic_arn }}
+          OPERATIONS_EMAIL: ${{ secrets.OPERATIONS_EMAIL }}
+          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1286,6 +1288,14 @@ jobs:
               echo "::error::Workflow stack cannot be updated from status $STATUS"; exit 1 ;;
             *) CHANGE_TYPE=UPDATE ;;
           esac
+          network_output() {
+            aws cloudformation describe-stacks --stack-name "$NETWORK_STACK" --region "$AWS_REGION" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+          }
+          VPC_ID=$(network_output VpcId)
+          SUBNET_A=$(network_output PrivateSubnetAId)
+          SUBNET_B=$(network_output PrivateSubnetBId)
+          LAMBDA_SG=$(network_output LambdaSecurityGroupId)
+          for value in "$VPC_ID" "$SUBNET_A" "$SUBNET_B" "$LAMBDA_SG"; do test -n "$value" && test "$value" != None; done
           CHANGE_SET="${WORKFLOW_STACK}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           aws cloudformation create-change-set \
             --stack-name "$WORKFLOW_STACK" --change-set-name "$CHANGE_SET" \
@@ -1293,6 +1303,9 @@ jobs:
             --template-url "$TEMPLATE_URL" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
+              ParameterKey=ApiVpcId,ParameterValue="$VPC_ID" \
+              "ParameterKey=ApiLambdaSubnetIds,ParameterValue=$SUBNET_A\,$SUBNET_B" \
+              ParameterKey=ApiLambdaSecurityGroupId,ParameterValue="$LAMBDA_SG" \
               ParameterKey=WorkflowCodeBucket,ParameterValue="$ARTIFACT_BUCKET" \
               ParameterKey=WorkflowCodeKey,ParameterValue="$WORKFLOW_CODE_KEY" \
               ParameterKey=PatientNotificationsTopicArn,ParameterValue="$TOPIC_ARN" \
@@ -1302,6 +1315,8 @@ jobs:
               ParameterKey=WaitlistCountersTableName,ParameterValue="medislot-${ENVIRONMENT}-waitlist-counters" \
               ParameterKey=HoldOffersTableName,ParameterValue="medislot-${ENVIRONMENT}-hold-offers" \
               ParameterKey=DispatchLogTableName,ParameterValue="medislot-${ENVIRONMENT}-dispatch-log" \
+              "ParameterKey=OperationsEmail,ParameterValue=${OPERATIONS_EMAIL:-}" \
+              "ParameterKey=MonthlyBudgetUsd,ParameterValue=${MONTHLY_BUDGET_USD:-100}" \
               ParameterKey=HoldDurationSeconds,ParameterValue=900 \
               ParameterKey=NoShowGraceMinutes,ParameterValue=30 \
             --capabilities CAPABILITY_NAMED_IAM --region "$AWS_REGION"

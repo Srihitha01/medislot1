@@ -674,6 +674,7 @@ def _join_waitlist(event, user_id, role):
             ]
         )
 
+        _business_metric("WaitlistJoined")
         _publish_medislot_event("WaitlistJoined", {"slotId": slot_id, "patientId": int(user_id), "eventId": waitlist_key})
         return _response(
             201,
@@ -801,6 +802,7 @@ def _leave_waitlist(slot_id, user_id):
                     raise
 
                 removed += 1
+                _business_metric("WaitlistLeft")
                 _publish_medislot_event("WaitlistLeft", {"slotId": slot_id, "patientId": int(user_id), "eventId": item["waitlistKey"]})
 
         if not removed:
@@ -2557,6 +2559,16 @@ def _publish_medislot_event(detail_type, detail):
         return False
 
 
+def _business_metric(name, value=1):
+    try:
+        _cloudwatch_client().put_metric_data(Namespace="MediSlot/Bookings", MetricData=[{
+            "MetricName": name, "Dimensions": [{"Name": "Environment", "Value": os.environ.get("ENVIRONMENT", "dev")}],
+            "Unit": "Count", "Value": float(value),
+        }])
+    except Exception:
+        logger.exception("Unable to publish business metric %s", name)
+
+
 def _put_booking_retry_metric(retries):
     try:
         _cloudwatch_client().put_metric_data(
@@ -2580,6 +2592,7 @@ def _put_booking_conditional_conflict_metric():
             Namespace="MediSlot/Bookings",
             MetricData=[{
                 "MetricName": "BookingConditionalConflicts",
+                "Dimensions": [{"Name": "Environment", "Value": os.environ.get("ENVIRONMENT", "dev")}],
                 "Unit": "Count",
                 "Value": 1,
                 "Timestamp": datetime.now(timezone.utc),
@@ -2967,6 +2980,9 @@ def _book_appointment(event, user_id, role, offer=None):
                             ("WaitlistOfferAccepted", "WaitlistOfferAccepted#" + str(appointment_id), json.dumps(payload)))
         conn.commit()
         committed = True
+        _business_metric("BookingsCreated")
+        if offer:
+            _business_metric("WaitlistOffersClaimed")
         _finish_slot_reservation(slots, slot_id, now)
         # Centralized EventBridge -> SQS -> notification Lambda -> SNS owns
         # the patient inbox record and email delivery. Avoid duplicate direct sends.

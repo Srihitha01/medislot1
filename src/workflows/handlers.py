@@ -473,6 +473,8 @@ def finalize_reschedule(event: dict, context=None):
             _insert_outbox(cur, "AppointmentRescheduled", rescheduled_detail)
             _insert_outbox(cur, "SlotSeatFreed", seat_freed_detail)
         conn.commit()
+        if bool(row.get("reschedule_in_progress")):
+            _metric("ReschedulesCompleted")
         return {**event, "rescheduleStatus": "SUCCEEDED"}
     except Exception:
         conn.rollback()
@@ -895,6 +897,7 @@ def _dispatch_recipient(event_type: str, detail: dict, recipient_type: str, user
         return {"sent": True, "dispatchKey": dispatch_key}
     except Exception:
         _mark_dispatch(dispatch_key, "FAILED")
+        _metric("NotificationsFailed")
         raise
 
 
