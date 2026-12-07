@@ -1306,10 +1306,39 @@ Resources:
       SecurityGroupIds: [!Ref StatesEndpointSecurityGroup]
       PrivateDnsEnabled: true
 
+  OperationsTopicKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encryption key for MediSlot operations SNS notifications
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowCloudWatchAlarmPublishing
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey
+              - kms:GenerateDataKeyWithoutPlaintext
+            Resource: '*'
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
   OperationsTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: !Sub medislot-${Environment}-operations
+      KmsMasterKeyId: !GetAtt OperationsTopicKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
