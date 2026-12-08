@@ -1572,7 +1572,7 @@ def _doctor_collection(
                     name = _normalise_consultation_name(data["name"])
                     duration = int(data["durationMin"])
                     fee = Decimal(str(data["feeAmount"]))
-                    capacity = int(data["capacity"])
+                    capacity = _parse_consultation_capacity(data["capacity"])
 
                     if not name or len(name) > 40:
                         raise ValueError(
@@ -1587,11 +1587,6 @@ def _doctor_collection(
                     if fee < 0 or fee > Decimal("99999999.99"):
                         raise ValueError(
                             "feeAmount is outside the supported range"
-                        )
-
-                    if not 1 <= capacity <= 50:
-                        raise ValueError(
-                            "capacity must be between 1 and 50"
                         )
 
                     _validate_consultation_rules(name, duration, capacity)
@@ -1726,12 +1721,7 @@ def _doctor_collection(
                         values["feeAmount"] = value
 
                     if "capacity" in data:
-                        value = int(data["capacity"])
-
-                        if not 1 <= value <= 50:
-                            raise ValueError(
-                                "capacity must be between 1 and 50"
-                            )
+                        value = _parse_consultation_capacity(data["capacity"])
 
                         values["capacity"] = value
 
@@ -2631,16 +2621,24 @@ def _normalise_consultation_name(name):
     return " ".join(str(name).split()).lower()
 
 
+def _parse_consultation_capacity(value):
+    if isinstance(value, bool) or not re.fullmatch(r"-?[0-9]+", str(value)):
+        raise ValueError("Capacity must be a whole number")
+    return int(value)
+
+
 def _validate_consultation_rules(name, duration, capacity):
     """Health Camp Session is a 60-minute group session for 2 to 10 patients.
 
     Every other consultation type is one-to-one, so its capacity must be 1.
     """
-    if _normalise_consultation_name(name) == HEALTH_CAMP_NAME:
+    if _normalise_consultation_name(name) in (HEALTH_CAMP_NAME, "health camp"):
         if duration != HEALTH_CAMP_DURATION_MIN:
             raise ValueError("Health Camp Session must be exactly 60 minutes")
-        if not HEALTH_CAMP_MIN_CAPACITY <= capacity <= HEALTH_CAMP_MAX_CAPACITY:
-            raise ValueError("Health Camp Session capacity must be between 2 and 10")
+        if capacity < HEALTH_CAMP_MIN_CAPACITY:
+            raise ValueError("Health Camp capacity should be at least 2 (between 2 and 10).")
+        if capacity > HEALTH_CAMP_MAX_CAPACITY:
+            raise ValueError("Health Camp capacity should not be greater than 10 (between 2 and 10).")
     elif capacity != 1:
         raise ValueError("Capacity must be 1 for every consultation type except Health Camp Session")
 
