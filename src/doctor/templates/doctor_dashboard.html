@@ -2024,6 +2024,29 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
 #section-consultation .ms-summary-card strong { color:#fff !important; }
 #section-consultation .ms-card-actions .btn-light, #section-consultation .ms-card-actions .btn-accent-soft { background:#fff !important; color:#3f28b0 !important; border-color:#c4b5fd !important; }
 #section-consultation .ms-card-actions .btn-outline-danger { background:#fff !important; color:#991b1b !important; border-color:#f0b8bb !important; }
+
+/* Scoped blackout confirmation styles: override dashboard theme resets. */
+#section-blackouts .ms-blackout-layout > * { min-width:0; }
+#blackoutConfirmation[hidden] { display:none !important; }
+#blackoutConfirmation { box-sizing:border-box; min-width:0; max-width:100%; padding:18px; margin-bottom:18px; border:1px solid #ddd6fe; border-radius:16px; background:#faf9ff; box-shadow:0 5px 18px rgba(45,35,90,.08); animation:blackoutReveal .25s ease-out; }
+#blackoutConfirmation h3 { margin:0 0 8px; font-size:19px; }
+#blackoutBookings { min-width:0; max-width:100%; overflow-x:auto; }
+#blackoutBookings table { width:100% !important; min-width:0 !important; table-layout:fixed; border-collapse:collapse; }
+#blackoutBookings th,#blackoutBookings td { white-space:normal !important; overflow-wrap:anywhere; padding:10px 8px !important; }
+#blackoutConfirmation .blackout-actions { display:grid; gap:10px; margin-top:14px; }
+html body #blackoutConfirmation .blackout-action { display:flex !important; flex-direction:column; align-items:center; justify-content:center; gap:4px; width:100%; box-sizing:border-box; white-space:normal !important; padding:13px 10px !important; border:1px solid transparent !important; border-radius:12px !important; font-weight:700 !important; cursor:pointer; transition:transform .18s,box-shadow .18s,filter .18s; }
+html body #blackoutConfirmation #blackoutCancel { background:#b91c1c !important; background-image:none !important; color:#fff !important; box-shadow:0 4px 10px #b91c1c30 !important; }
+html body #blackoutConfirmation #blackoutKeep { background:#0f766e !important; background-image:none !important; color:#fff !important; box-shadow:0 4px 10px #0f766e30 !important; }
+html body #blackoutConfirmation #blackoutDismiss { background:#fff !important; color:#43366e !important; border-color:#ddd6fe !important; }
+html body #blackoutConfirmation .blackout-action small { color:inherit !important; font-size:12px; font-weight:400; }
+html body #blackoutConfirmation .blackout-action:hover:not(:disabled) { transform:translateY(-2px) !important; filter:brightness(1.08); }
+html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transform:scale(.98) !important; }
+#blackoutConfirmation .blackout-action:focus-visible { outline:3px solid #8b5cf6; outline-offset:3px; }
+#blackoutConfirmation .blackout-action:disabled { opacity:.65; cursor:wait; }
+#blackoutConfirmation .blackout-action.is-loading::after { content:''; width:16px; height:16px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:blackoutSpin .7s linear infinite; }
+@keyframes blackoutReveal { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+@keyframes blackoutSpin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { #blackoutConfirmation,#blackoutConfirmation .blackout-action,#blackoutConfirmation .blackout-action::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
 
@@ -2430,13 +2453,15 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
       <div class="ms-blackout-layout">
         <div class="ms-panel">
           <div class="ms-panel-heading"><div class="ms-panel-icon">▦</div><div><h3>Add unavailable time</h3><p>Times use Asia/Kolkata (IST).</p></div></div>
-          <div id="blackoutConfirmation" hidden style="padding:16px;border:1px solid #ddd;border-radius:12px;margin-bottom:16px">
-            <h3>Patients are already booked</h3><div id="blackoutBookings"></div>
+          <div id="blackoutConfirmation" hidden aria-labelledby="blackoutConfirmationTitle">
+            <h3 id="blackoutConfirmationTitle">Patients are already booked</h3><div id="blackoutBookings"></div>
             <p>Choose whether to cancel or keep existing appointments.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" id="blackoutCancel" style="background:#b91c1c;color:white;border:0;padding:12px;border-radius:24px">Cancel all slots and add blackout</button>
-            <button type="button" id="blackoutKeep" style="background:#0f766e;color:white;border:0;padding:12px;border-radius:24px">Keep appointments and add blackout</button>
-            <button type="button" id="blackoutDismiss" class="btn btn-light">Do nothing</button></div></div>
+            <div class="blackout-actions">
+              <button type="button" id="blackoutCancel" class="blackout-action">Cancel all slots and add blackout<small>Cancel bookings and record applicable full refunds</small></button>
+              <button type="button" id="blackoutKeep" class="blackout-action">Keep appointments and add blackout<small>Preserve bookings and block new appointments</small></button>
+              <button type="button" id="blackoutDismiss" class="blackout-action">Do nothing</button>
+            </div>
+          </div>
           <form id="blackoutForm">
             <div class="field"><label for="blackoutDate">Blackout date</label><input id="blackoutDate" type="date" required></div>
             <label class="ms-checkbox-line" for="blackoutFullDay"><input id="blackoutFullDay" type="checkbox" checked><span><strong>Entire day unavailable</strong><small>Disable all consultations for this date</small></span></label>
@@ -3798,6 +3823,9 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
         if (!pendingBlackout) return;
         const buttons = [$("blackoutCancel"), $("blackoutKeep"), $("blackoutDismiss")];
         buttons.forEach(b => b.disabled = true);
+        const activeButton = action === "cancel" ? $("blackoutCancel") : $("blackoutKeep");
+        activeButton.classList.add("is-loading");
+        $("blackoutConfirmation").setAttribute("aria-busy", "true");
         try {
             const result = await apiRequest("/doctors/me/blackout-dates", "POST", {...pendingBlackout, appointmentAction: action});
             pendingBlackout = null;
@@ -3807,7 +3835,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
             await loadBlackouts();
             showMessage(action === "keep" ? "Blackout saved. Existing appointments remain unchanged." : `Blackout saved. ${result.cancelledAppointments || 0} appointments cancelled; full refunds recorded.`, "success");
         } catch(error) { handleError(error); }
-        finally { buttons.forEach(b => b.disabled = false); }
+        finally { buttons.forEach(b => b.disabled = false); activeButton.classList.remove("is-loading"); $("blackoutConfirmation").removeAttribute("aria-busy"); }
     }
     $("blackoutCancel").onclick = () => saveBlackout("cancel");
     $("blackoutKeep").onclick = () => saveBlackout("keep");
