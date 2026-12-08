@@ -2006,6 +2006,22 @@ def _doctor_collection(
                         if start >= end:
                             raise ValueError("End time must be later than start time")
                     reason = str(data.get("reason") or "").strip()[:200]
+                    mode = data.get("appointmentAction")
+                    if mode not in (None, "keep", "cancel"):
+                        raise ValueError("Invalid appointmentAction")
+                    if mode is None:
+                        lower = datetime.combine(day, start or dt_time.min, tzinfo=IST).astimezone(timezone.utc).replace(tzinfo=None)
+                        upper = datetime.combine(day if end else day + timedelta(days=1), end or dt_time.min, tzinfo=IST).astimezone(timezone.utc).replace(tzinfo=None)
+                        cur.execute("""SELECT a.appointment_id, a.slot_start_utc, u.name AS patient_name,
+                            ct.name AS consultation_type FROM appointments a JOIN users u ON u.user_id=a.patient_user_id
+                            LEFT JOIN consultation_types ct ON ct.consultation_type_id=a.consultation_type_id
+                            WHERE a.doctor_user_id=%s AND a.status IN ('booked','confirmed')
+                            AND a.slot_start_utc > UTC_TIMESTAMP() AND a.slot_start_utc < %s AND a.slot_end_utc > %s
+                            ORDER BY a.slot_start_utc""", (user_id, upper, lower))
+                        bookings = cur.fetchall()
+                        for booking in bookings:
+                            booking["slot_start_utc"] = _utc_z(booking["slot_start_utc"])
+                        return _response(200, {"requiresConfirmation": True, "appointments": bookings})
                     # Prevent overlapping blocks and full-day/timed conflicts.
                     cur.execute(
                         """
@@ -2059,7 +2075,7 @@ def _doctor_collection(
                             return _response(404, {"message": "Blackout not found"})
                         new_id = resource_id
                     conn.commit()
-                    outcome = _apply_blackout_slots(user_id, day, start, end)
+                    outcome = _apply_blackout_slots(user_id, day, start, end, keep=(mode == "keep"))
                     return _response(409 if outcome["failedSlots"] else (201 if method == "POST" else 200), {
                         "blackoutId": new_id, "date": day.isoformat(), "fullDay": full_day,
                         **outcome, "paymentStatus": "LEDGER_ONLY_NO_PAYMENT_GATEWAY"
@@ -2325,6 +2341,11 @@ def _doctor_appointments(user_id, event):
             a.status,
             a.active_flag,
             a.fee_amount,
+            CASE WHEN a.status <> 'cancelled' THEN NULL
+                 WHEN EXISTS (SELECT 1 FROM event_outbox e WHERE e.event_key=CONCAT('AppointmentCancelled#',a.appointment_id,'#DOCTOR_BLACKOUT')) THEN 'Doctor added a blackout'
+                 WHEN r.reason='PATIENT_CANCEL' THEN 'Cancelled by patient'
+                 WHEN r.reason='DOCTOR_CANCEL' THEN 'Cancelled by doctor'
+                 ELSE 'Reason not recorded' END AS cancellation_reason,
 
             u.name AS patient_name,
             u.email AS patient_email,
@@ -2338,6 +2359,7 @@ def _doctor_appointments(user_id, event):
             ct.duration_min AS consultation_duration
 
         FROM appointments a
+        LEFT JOIN refund_ledger r ON r.appointment_id=a.appointment_id
 
         INNER JOIN users u
             ON u.user_id = a.patient_user_id
@@ -3226,7 +3248,7 @@ def _close_blackout_waitlists(slot_id):
     _table("SLOTS_TABLE").update_item(Key={"slotId": slot_id}, UpdateExpression="REMOVE heldOfferId, heldBucket, holdExpiresAt", ConditionExpression="#s=:closed", ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":closed": "CANCELLING"})
 
 
-def _apply_blackout_slots(doctor_id, day, start, end):
+def _apply_blackout_slots(doctor_id, day, start, end, keep=False):
     """Apply a persisted blackout to existing future overlapping slots; retry same block on failure."""
     lower = datetime.combine(day, start or dt_time.min, tzinfo=IST).astimezone(timezone.utc)
     upper = (datetime.combine(day, end, tzinfo=IST) if end else datetime.combine(day + timedelta(days=1), dt_time.min, tzinfo=IST)).astimezone(timezone.utc)
@@ -3241,7 +3263,7 @@ def _apply_blackout_slots(doctor_id, day, start, end):
             continue
         if item.get("status") not in ("OPEN", "FULL", "CANCELLING", "BLACKOUT"):
             continue
-        result = _cancel_doctor_slot(item["slotId"], doctor_id, blackout=True)
+        result = _cancel_doctor_slot(item["slotId"], doctor_id, blackout=True, keep=keep)
         body = json.loads(result["body"])
         if result["statusCode"] != 200:
             failures.append({"slotId": item["slotId"], "message": body.get("message")})
@@ -3252,7 +3274,7 @@ def _apply_blackout_slots(doctor_id, day, start, end):
             "failedSlots": failures, "requiresReconciliation": bool(failures)}
 
 
-def _cancel_doctor_slot(slot_id, doctor_id, blackout=False):
+def _cancel_doctor_slot(slot_id, doctor_id, blackout=False, keep=False):
     """Close a slot, drain in-flight bookings, then cancel appointments with full ledger refunds."""
     if not isinstance(slot_id, str) or not slot_id.strip() or len(slot_id) > 100:
         return _response(400, {"message": "A valid slotId is required"})
@@ -3349,6 +3371,14 @@ def _cancel_doctor_slot(slot_id, doctor_id, blackout=False):
                 except Exception:
                     logger.exception("Unable to restore slot after started-appointment cancellation rejection slotId=%s", slot_id)
                 return _response(409, {"message": "A slot containing a started appointment cannot be cancelled", "slotStatus": restored_status})
+            if blackout and keep:
+                conn.commit()
+                slots.update_item(Key={"slotId": slot_id},
+                    UpdateExpression="SET #st=:blocked, updatedAt=:now, #v=if_not_exists(#v,:zero)+:one",
+                    ConditionExpression="#st=:closing AND pendingReservations=:zero",
+                    ExpressionAttributeNames={"#st":"status", "#v":"version"},
+                    ExpressionAttributeValues={":blocked":"BLACKOUT", ":closing":"CANCELLING", ":now":now_iso, ":zero":0, ":one":1})
+                return _response(200, {"cancelledAppointments":0, "refundTotal":"0", "slotStatus":"BLACKOUT"})
             for row in appointments:
                 aid, pid = int(row["appointment_id"]), int(row["patient_user_id"])
                 fee = Decimal(str(row["fee_amount"]))

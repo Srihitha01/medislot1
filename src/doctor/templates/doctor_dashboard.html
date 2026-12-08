@@ -2430,6 +2430,13 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
       <div class="ms-blackout-layout">
         <div class="ms-panel">
           <div class="ms-panel-heading"><div class="ms-panel-icon">▦</div><div><h3>Add unavailable time</h3><p>Times use Asia/Kolkata (IST).</p></div></div>
+          <div id="blackoutConfirmation" hidden style="padding:16px;border:1px solid #ddd;border-radius:12px;margin-bottom:16px">
+            <h3>Patients are already booked</h3><div id="blackoutBookings"></div>
+            <p>Choose whether to cancel or keep existing appointments.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" id="blackoutCancel" style="background:#b91c1c;color:white;border:0;padding:12px;border-radius:24px">Cancel all slots and add blackout</button>
+            <button type="button" id="blackoutKeep" style="background:#0f766e;color:white;border:0;padding:12px;border-radius:24px">Keep appointments and add blackout</button>
+            <button type="button" id="blackoutDismiss" class="btn btn-light">Do nothing</button></div></div>
           <form id="blackoutForm">
             <div class="field"><label for="blackoutDate">Blackout date</label><input id="blackoutDate" type="date" required></div>
             <label class="ms-checkbox-line" for="blackoutFullDay"><input id="blackoutFullDay" type="checkbox" checked><span><strong>Entire day unavailable</strong><small>Disable all consultations for this date</small></span></label>
@@ -2534,7 +2541,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
                                 <th>Date / Time</th>
                                 <th>Fee</th>
                                 <th>Status</th>
-                                <th>Action</th>
+                                <th id="cancellationReasonHeading" hidden>Cancellation Reason</th><th>Action</th>
                             </tr>
                         </thead>
                         <tbody id="appointmentsTable">
@@ -3457,6 +3464,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
 
     function renderAppointmentView() {
         if (appointmentView === "refunds") return;
+        $("cancellationReasonHeading").hidden = appointmentView !== "cancelled";
         renderAppointments(
             $("appointmentsTable"),
             appointmentsForView(appointmentItems, appointmentView)
@@ -3523,7 +3531,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
 
     function renderAppointments(table, items) {
         if (!items.length) {
-            const columns = table.id === "recentAppointmentsTable" ? 4 : 7;
+            const columns = table.id === "recentAppointmentsTable" ? 4 : (appointmentView === "cancelled" ? 8 : 7);
             table.innerHTML = `
                 <tr><td colspan="${columns}" class="empty">
                     No appointments found.
@@ -3575,6 +3583,7 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
                     <td>${escapeHTML(dateTime)}</td>
                     <td>₹${escapeHTML(item.fee_amount ?? "—")}</td>
                     <td>${statusBadge(item.status)}</td>
+                    ${appointmentView === "cancelled" ? `<td>${escapeHTML(item.cancellation_reason || "Reason not recorded")}</td>` : ""}
                     <td>${actions}</td>
                 </tr>
             `;
@@ -3784,25 +3793,40 @@ html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
     $("blackoutFullDay").addEventListener("change", () => {
         $("blackoutTimeFields").hidden = $("blackoutFullDay").checked;
     });
-    $("blackoutForm").addEventListener("submit", async event => {
-        event.preventDefault();
-        const fullDay = $("blackoutFullDay").checked;
-        const startTime = $("blackoutStart").value;
-        const endTime = $("blackoutEnd").value;
-        if (!fullDay && (!startTime || !endTime || startTime >= endTime)) {
-            showMessage("Choose an end time later than the start time."); return;
-        }
+    let pendingBlackout = null;
+    async function saveBlackout(action) {
+        if (!pendingBlackout) return;
+        const buttons = [$("blackoutCancel"), $("blackoutKeep"), $("blackoutDismiss")];
+        buttons.forEach(b => b.disabled = true);
         try {
-            await apiRequest("/doctors/me/blackout-dates", "POST", {
-                date: $("blackoutDate").value,
-                reason: $("blackoutReason").value.trim(),
-                fullDay, startTime: fullDay ? null : startTime,
-                endTime: fullDay ? null : endTime
-            });
+            const result = await apiRequest("/doctors/me/blackout-dates", "POST", {...pendingBlackout, appointmentAction: action});
+            pendingBlackout = null;
+            $("blackoutConfirmation").hidden = true;
             $("blackoutForm").reset();
             $("blackoutTimeFields").hidden = true;
             await loadBlackouts();
-            showMessage("Blackout saved. Existing booked appointments remain unchanged.", "success");
+            showMessage(action === "keep" ? "Blackout saved. Existing appointments remain unchanged." : `Blackout saved. ${result.cancelledAppointments || 0} appointments cancelled; full refunds recorded.`, "success");
+        } catch(error) { handleError(error); }
+        finally { buttons.forEach(b => b.disabled = false); }
+    }
+    $("blackoutCancel").onclick = () => saveBlackout("cancel");
+    $("blackoutKeep").onclick = () => saveBlackout("keep");
+    $("blackoutDismiss").onclick = () => { pendingBlackout = null; $("blackoutConfirmation").hidden = true; };
+    $("blackoutForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const fullDay = $("blackoutFullDay").checked;
+        const startTime = $("blackoutStart").value, endTime = $("blackoutEnd").value;
+        if (!fullDay && (!startTime || !endTime || startTime >= endTime)) {
+            showMessage("Choose an end time later than the start time."); return;
+        }
+        pendingBlackout = {date: $("blackoutDate").value, reason: $("blackoutReason").value.trim(), fullDay,
+            startTime: fullDay ? null : startTime, endTime: fullDay ? null : endTime};
+        try {
+            const result = await apiRequest("/doctors/me/blackout-dates", "POST", pendingBlackout);
+            const items = result.appointments || [];
+            if (!items.length) { await saveBlackout("keep"); return; }
+            $("blackoutBookings").innerHTML = `<p>${items.length} appointment(s) on ${escapeHTML(pendingBlackout.date)}</p><table><thead><tr><th>Time</th><th>Type</th><th>Patient</th></tr></thead><tbody>${items.map(item => `<tr><td>${escapeHTML(formatDateTime(item.slot_start_utc))}</td><td>${escapeHTML(item.consultation_type || "—")}</td><td>${escapeHTML(item.patient_name)}</td></tr>`).join("")}</tbody></table>`;
+            $("blackoutConfirmation").hidden = false;
         } catch(error) { handleError(error); }
     });
 
