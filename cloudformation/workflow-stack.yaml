@@ -1346,7 +1346,7 @@ Resources:
                 "alarms": [
                   "${ApiErrorsAlarm.Arn}",
                   "${LambdaAppRouterAlarm.Arn}",
-                  "${LambdaWorkflowDispatchAlarm.Arn}",
+                
                   "${LambdaNotificationConsumerAlarm.Arn}",
                   "${LambdaWaitlistConsumerAlarm.Arn}",
                   "${LambdaFinalizeRescheduleAlarm.Arn}",
