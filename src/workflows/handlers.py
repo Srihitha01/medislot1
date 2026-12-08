@@ -120,30 +120,29 @@ def _db():
     )
 
 
-def _insert_outbox(cursor, kind: str, detail: dict[str, Any]) -> None:
-    if detail.get("appointmentId") and detail.get("eventOrInterval"):
-        identity = f"{detail['appointmentId']}#{detail['eventOrInterval']}"
-    elif detail.get("appointmentId") and detail.get("rescheduleId"):
-        identity = f"{detail['appointmentId']}#{detail['rescheduleId']}"
-    else:
-        identity = detail.get("appointmentId") or detail.get("offerId") or detail.get("slotId") or str(detail.get("rescheduleId", "workflow"))
-    event_key = f"{kind}#{identity}#{detail.get('reason', '')}"[:255]
-    cursor.execute("INSERT INTO event_outbox (event_type,event_key,payload_json,status) VALUES (%s,%s,%s,'PENDING') ON DUPLICATE KEY UPDATE event_id=LAST_INSERT_ID(event_id)",
-                   (kind, event_key, json.dumps(detail, default=str)))
-
-
 def _emit(kind: str, detail: dict[str, Any]) -> None:
-    """Persist event in the RDS outbox; dispatcher retries EventBridge publication."""
-    conn = _db()
-    try:
-        with conn.cursor() as cur:
-            _insert_outbox(cur, kind, detail)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    """Publish directly; raise on failure so the caller can retry."""
+    detail = dict(detail)
+    detail.setdefault("eventType", kind)
+    detail.setdefault("version", 1)
+    detail.setdefault("occurredAt", _now_iso())
+    detail.setdefault("correlationId", str(detail.get("rescheduleId") or detail.get("appointmentId") or detail.get("offerId") or detail.get("slotId") or kind))
+    for attempt in range(3):
+        try:
+            result = _events().put_events(Entries=[{
+                "EventBusName": os.environ.get("EVENT_BUS_NAME", "medislot-events"),
+                "Source": "medislot.appointments", "DetailType": kind,
+                "Time": datetime.now(timezone.utc), "Detail": json.dumps(detail, default=str),
+            }])
+            if result.get("FailedEntryCount", 0):
+                raise RuntimeError(str(result.get("Entries")))
+            return
+        except Exception as exc:
+            LOG.exception("EVENT_PUBLISH_FAILED type=%s attempt=%s", kind, attempt + 1)
+            if attempt == 2:
+                # RuntimeError avoids treating a publishing failure as a DynamoDB conflict.
+                raise RuntimeError(f"EVENT_PUBLISH_FAILED: {kind}") from exc
+            time.sleep(0.2 * (2 ** attempt))
 
 
 def _error(code: str, message: str):
@@ -431,7 +430,7 @@ def compensate_target(event: dict, context=None):
 
 
 def finalize_reschedule(event: dict, context=None):
-    """Clear the appointment lock and atomically persist success events in the RDS outbox."""
+    """Clear the appointment lock, commit, then publish success events."""
     conn = _db()
     try:
         with conn.cursor() as cur:
@@ -470,9 +469,9 @@ def finalize_reschedule(event: dict, context=None):
             seat_freed_detail = {"slotId": event["originalSlotId"], "doctorId": int(event["doctorId"]),
                 "appointmentId": int(event["appointmentId"]), "rescheduleId": str(event["rescheduleId"]),
                 "startUtc": event["originalStartUtc"], "reason": "APPOINTMENT_RESCHEDULED"}
-            _insert_outbox(cur, "AppointmentRescheduled", rescheduled_detail)
-            _insert_outbox(cur, "SlotSeatFreed", seat_freed_detail)
         conn.commit()
+        _emit("AppointmentRescheduled", rescheduled_detail)
+        _emit("SlotSeatFreed", seat_freed_detail)
         if bool(row.get("reschedule_in_progress")):
             _metric("ReschedulesCompleted")
         return {**event, "rescheduleStatus": "SUCCEEDED"}
@@ -532,8 +531,8 @@ def promote_waitlist(event: dict, context=None):
     if slot.get("heldOfferId") and int(slot.get("holdExpiresAt", 0)) > now:
         live_offer = offers.get_item(Key={"offerId": slot["heldOfferId"]}, ConsistentRead=True).get("Item") or {}
         if live_offer.get("status") == "ACTIVE":
-            # Recreate the notification outbox event safely if the previous attempt
-            # committed the hold but failed before writing the event.
+            # Retry the notification event if the previous attempt
+            # committed the hold but failed before publishing the event.
             _emit("WaitlistOfferIssued", {"offerId": live_offer["offerId"], "slotId": slot_id,
                                            "patientId": int(live_offer["patientId"]), "expiresAt": int(live_offer["expiresAt"])})
             return {"slotId": slot_id, "offerId": slot["heldOfferId"], "alreadyLive": True}
@@ -1033,40 +1032,3 @@ def no_show_sweeper(event: dict, context=None):
     finally:
         conn.close()
     return {"markedNoShow": changed, "cutoffUtc": cutoff.isoformat() + "Z"}
-
-
-def dispatch_outbox(event: dict, context=None):
-    """Publish durable event_outbox rows; publication status is recorded only after EventBridge accepts."""
-    conn = _db()
-    sent = 0
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT event_id, event_type, payload_json FROM event_outbox WHERE status IN ('PENDING','FAILED') ORDER BY event_id LIMIT 100 FOR UPDATE SKIP LOCKED")
-            rows = cur.fetchall()
-            for row in rows:
-                detail = row["payload_json"]
-                if isinstance(detail, str): detail = json.loads(detail)
-                detail.setdefault("eventId", int(row["event_id"]))
-                detail.setdefault("eventType", str(row["event_type"]))
-                detail.setdefault("version", 1)
-                detail.setdefault("occurredAt", _now_iso())
-                detail.setdefault("correlationId", str(detail.get("rescheduleId") or detail.get("appointmentId") or row["event_id"]))
-                result = _events().put_events(Entries=[{
-                    "EventBusName": os.environ.get("EVENT_BUS_NAME", "medislot-events"),
-                    "Source": "medislot.appointments", "DetailType": row["event_type"],
-                    "Time": datetime.now(timezone.utc), "Detail": json.dumps(detail, default=str),
-                }])
-                if result.get("FailedEntryCount", 0):
-                    cur.execute("UPDATE event_outbox SET status='FAILED', attempts=attempts+1, last_error=%s WHERE event_id=%s",
-                                (json.dumps(result.get("Entries"), default=str)[:1000], row["event_id"]))
-                else:
-                    cur.execute("UPDATE event_outbox SET status='SENT', attempts=attempts+1, sent_at=CURRENT_TIMESTAMP(3), last_error=NULL WHERE event_id=%s",
-                                (row["event_id"],))
-                    sent += 1
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-    return {"sent": sent}

@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     slot_start_utc DATETIME(3) NOT NULL,
     slot_end_utc DATETIME(3) NOT NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'booked',
+    cancellation_reason VARCHAR(32) NULL,
     active_flag TINYINT NULL DEFAULT 1,
     reschedule_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
     reschedule_in_progress TINYINT(1) NOT NULL DEFAULT 0,
@@ -229,21 +230,6 @@ CREATE TABLE IF NOT EXISTS patient_notifications (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
--- Durable event outbox: domain events are persisted before EventBridge publication.
-CREATE TABLE IF NOT EXISTS event_outbox (
-    event_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    event_type VARCHAR(80) NOT NULL,
-    event_key VARCHAR(255) NOT NULL,
-    payload_json JSON NOT NULL,
-    status ENUM('PENDING','SENT','FAILED') NOT NULL DEFAULT 'PENDING',
-    attempts INT UNSIGNED NOT NULL DEFAULT 0,
-    last_error VARCHAR(1000) NULL,
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    sent_at DATETIME(3) NULL,
-    PRIMARY KEY (event_id),
-    UNIQUE KEY uq_event_outbox_event_key (event_key),
-    KEY idx_event_outbox_status_created (status, created_at, event_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS reschedule_fee_adjustments (
     reschedule_id VARCHAR(64) NOT NULL PRIMARY KEY,

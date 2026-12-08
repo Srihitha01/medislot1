@@ -2342,7 +2342,7 @@ def _doctor_appointments(user_id, event):
             a.active_flag,
             a.fee_amount,
             CASE WHEN a.status <> 'cancelled' THEN NULL
-                 WHEN EXISTS (SELECT 1 FROM event_outbox e WHERE e.event_key=CONCAT('AppointmentCancelled#',a.appointment_id,'#DOCTOR_BLACKOUT')) THEN 'Doctor added a blackout'
+                 WHEN a.cancellation_reason='DOCTOR_BLACKOUT' THEN 'Doctor added a blackout'
                  WHEN r.reason='PATIENT_CANCEL' THEN 'Cancelled by patient'
                  WHEN r.reason='DOCTOR_CANCEL' THEN 'Cancelled by doctor'
                  ELSE 'Reason not recorded' END AS cancellation_reason,
@@ -2553,22 +2553,25 @@ def _doctor_update_appointment_outcome(doctor_id, appointment_id, event):
 def _publish_medislot_event(detail_type, detail):
     """Publish a domain event. Failures are logged; callers must not undo committed SQL."""
     bus_name = os.environ.get("EVENT_BUS_NAME", "default")
-    try:
-        result = _events_client().put_events(Entries=[{
-            "EventBusName": bus_name,
-            "Source": "medislot.appointments",
-            "DetailType": detail_type,
-            "Time": datetime.now(timezone.utc),
-            "Detail": json.dumps(detail, default=str),
-        }])
-        if result.get("FailedEntryCount", 0):
-            logger.error("EventBridge rejected %s event: %s", detail_type, result.get("Entries"))
-            return False
-        logger.info("EVENT_PUBLISHED type=%s bus=%s", detail_type, bus_name)
-        return True
-    except Exception:
-        logger.exception("EVENT_PUBLISH_FAILED type=%s", detail_type)
-        return False
+    for attempt in range(3):
+        try:
+            result = _events_client().put_events(Entries=[{
+                "EventBusName": bus_name,
+                "Source": "medislot.appointments",
+                "DetailType": detail_type,
+                "Time": datetime.now(timezone.utc),
+                "Detail": json.dumps(detail, default=str),
+            }])
+            if result.get("FailedEntryCount", 0):
+                logger.error("EventBridge rejected %s event: %s", detail_type, result.get("Entries"))
+                raise RuntimeError("EventBridge rejected event")
+            logger.info("EVENT_PUBLISHED type=%s bus=%s", detail_type, bus_name)
+            return True
+        except Exception:
+            logger.exception("EVENT_PUBLISH_FAILED type=%s", detail_type)
+            if attempt < 2:
+                time.sleep(0.2 * (2 ** attempt))
+    return False
 
 
 def _business_metric(name, value=1):
@@ -2996,8 +2999,6 @@ def _book_appointment(event, user_id, role, offer=None):
                 payload = {"appointmentId": appointment_id, "patientId": int(patient_id),
                            "doctorId": int(updated["doctorId"]), "slotId": slot_id,
                            "offerId": offer["offerId"], "feeAmount": str(consultation["fee_amount"])}
-                cur.execute("INSERT INTO event_outbox (event_type,event_key,payload_json,status) VALUES (%s,%s,%s,'PENDING')",
-                            ("WaitlistOfferAccepted", "WaitlistOfferAccepted#" + str(appointment_id), json.dumps(payload)))
         conn.commit()
         committed = True
         _business_metric("BookingsCreated")
@@ -3006,7 +3007,9 @@ def _book_appointment(event, user_id, role, offer=None):
         _finish_slot_reservation(slots, slot_id, now)
         # Centralized EventBridge -> SQS -> notification Lambda -> SNS owns
         # the patient inbox record and email delivery. Avoid duplicate direct sends.
-        if not offer:
+        if offer:
+            _publish_medislot_event("WaitlistOfferAccepted", payload)
+        else:
             _publish_medislot_event("AppointmentBooked", {
                 "appointmentId": appointment_id,
                 "patientId": int(patient_id),
@@ -3383,11 +3386,11 @@ def _cancel_doctor_slot(slot_id, doctor_id, blackout=False, keep=False):
                 aid, pid = int(row["appointment_id"]), int(row["patient_user_id"])
                 fee = Decimal(str(row["fee_amount"]))
                 cur.execute(
-                    """UPDATE appointments SET status='cancelled', active_flag=NULL,
+                    """UPDATE appointments SET status='cancelled', active_flag=NULL, cancellation_reason=%s,
                               updated_at=CURRENT_TIMESTAMP(3)
                        WHERE appointment_id=%s AND doctor_user_id=%s
                          AND status IN ('booked','confirmed')""",
-                    (aid, int(doctor_id)),
+                    ("DOCTOR_BLACKOUT" if blackout else "DOCTOR_CANCEL", aid, int(doctor_id)),
                 )
                 if cur.rowcount != 1:
                     raise RuntimeError(f"Appointment {aid} changed during doctor slot cancellation")
@@ -3400,12 +3403,6 @@ def _cancel_doctor_slot(slot_id, doctor_id, blackout=False, keep=False):
                 cur.execute("SELECT email FROM users WHERE user_id=%s AND role='patient'", (pid,))
                 patient = cur.fetchone() or {}
                 cancelled.append({"appointmentId": aid, "patientId": pid, "email": patient.get("email"), "fee": fee})
-                if blackout:
-                    payload = {"appointmentId": aid, "patientId": pid, "doctorId": int(doctor_id),
-                               "slotId": slot_id, "refundPercent": 100, "refundAmount": str(fee),
-                               "refundTier": "DOCTOR_FULL", "cancelledBy": "DOCTOR", "reason": "DOCTOR_BLACKOUT"}
-                    cur.execute("INSERT INTO event_outbox (event_type,event_key,payload_json,status) VALUES (%s,%s,%s,'PENDING') ON DUPLICATE KEY UPDATE event_id=LAST_INSERT_ID(event_id)",
-                                ("AppointmentCancelled", f"AppointmentCancelled#{aid}#DOCTOR_BLACKOUT", json.dumps(payload)))
             conn.commit()
 
         slots.update_item(
@@ -3420,6 +3417,13 @@ def _cancel_doctor_slot(slot_id, doctor_id, blackout=False, keep=False):
             },
         )
         if blackout:
+            for item in cancelled:
+                _publish_medislot_event("AppointmentCancelled", {
+                    "appointmentId": item["appointmentId"], "patientId": item["patientId"],
+                    "doctorId": int(doctor_id), "slotId": slot_id, "refundPercent": 100,
+                    "refundAmount": str(item["fee"]), "refundTier": "DOCTOR_FULL",
+                    "cancelledBy": "DOCTOR", "reason": "DOCTOR_BLACKOUT",
+                })
             return _response(200, {"cancelledAppointments": len(cancelled), "refundTotal": str(sum((x["fee"] for x in cancelled), Decimal("0"))), "slotStatus": "BLACKOUT"})
         _publish_medislot_event("SlotCancelled", {
             "slotId": slot_id, "doctorId": int(doctor_id),
@@ -3797,7 +3801,7 @@ def _cancel_patient_appointment(appointment_id, patient_id):
             )
             fee = Decimal(str(row["fee_amount"]))
             cur.execute(
-                """UPDATE appointments SET status='cancelled', active_flag=NULL,
+                """UPDATE appointments SET status='cancelled', active_flag=NULL, cancellation_reason='PATIENT_CANCEL',
                           updated_at=CURRENT_TIMESTAMP(3)
                    WHERE appointment_id=%s AND patient_user_id=%s AND status IN ('booked','confirmed')""",
                 (int(appointment_id), int(patient_id)),

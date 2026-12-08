@@ -408,6 +408,19 @@ def _migrate_appointment_reschedule_id(cursor, database):
         cursor.execute("ALTER TABLE appointments ADD COLUMN last_reschedule_id VARCHAR(64) NULL AFTER reschedule_request_id")
 
 
+def _migrate_cancellation_reason(cursor, database):
+    cursor.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s AND TABLE_NAME='appointments' AND COLUMN_NAME='cancellation_reason'", (database,))
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE appointments ADD COLUMN cancellation_reason VARCHAR(32) NULL")
+    cursor.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME='event_outbox'", (database,))
+    if cursor.fetchone():
+        cursor.execute("""UPDATE appointments a JOIN event_outbox e
+            ON e.event_key=CONCAT('AppointmentCancelled#',a.appointment_id,'#DOCTOR_BLACKOUT')
+            SET a.cancellation_reason='DOCTOR_BLACKOUT' WHERE a.status='cancelled'""")
+    cursor.execute("""UPDATE appointments a JOIN refund_ledger r ON r.appointment_id=a.appointment_id
+        SET a.cancellation_reason=r.reason WHERE a.status='cancelled' AND a.cancellation_reason IS NULL""")
+
+
 def _migrate_notification_dispatch_key(cursor, database):
     """Add a nullable unique key so in-app notification retries do not duplicate rows."""
     cursor.execute(
@@ -699,6 +712,7 @@ def _lambda_handler_impl(event, context):
 
                 _create_schema(cursor)
                 _migrate_appointment_reschedule_id(cursor, database)
+                _migrate_cancellation_reason(cursor, database)
                 _migrate_notification_dispatch_key(cursor, database)
                 _migrate_blackout_dates(cursor, database)
                 _remove_availability_exceptions(cursor, database)

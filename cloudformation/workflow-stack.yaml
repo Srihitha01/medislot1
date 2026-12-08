@@ -191,60 +191,6 @@ Resources:
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
 
-  WorkflowFunction:
-    Type: AWS::Lambda::Function
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_173
-            comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
-          - id: CKV_AWS_115
-            comment: Reserved concurrency is not set because new or small accounts cannot reserve any without dropping below the 10-execution unreserved minimum. Revisit when account limits are raised.
-    Properties:
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-      FunctionName: !Sub medislot-${Environment}-workflow-dispatch
-      TracingConfig:
-        Mode: Active
-      Runtime: python3.12
-      Handler: handlers.dispatch_outbox
-      Role: !GetAtt WorkflowLambdaRole.Arn
-      DeadLetterConfig:
-        TargetArn: !GetAtt LambdaDeadLetterQueue.Arn
-      Timeout: 120
-      MemorySize: 256
-      Code:
-        S3Bucket: !Ref WorkflowCodeBucket
-        S3Key: !Ref WorkflowCodeKey
-      VpcConfig:
-        SecurityGroupIds:
-          - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
-        SubnetIds:
-          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
-          - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-      Environment:
-        Variables:
-          ENVIRONMENT: !Ref Environment
-          DB_NAME: medislot
-          DB_USER: medislot_app
-          DB_HOST_PARAMETER: !Sub /medislot/${Environment}/db/host
-          DB_PORT_PARAMETER: !Sub /medislot/${Environment}/db/port
-          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
-          EVENT_BUS_NAME: !Ref MediSlotEventBus
-          SLOTS_TABLE: !Ref SlotsTableName
-          IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
-          WAITLIST_TABLE: !Ref WaitlistTableName
-          WAITLIST_COUNTERS_TABLE: !Ref WaitlistCountersTableName
-          HOLD_OFFERS_TABLE: !Ref HoldOffersTableName
-          DISPATCH_LOG_TABLE: !Ref DispatchLogTableName
-          PATIENT_NOTIFICATIONS_TOPIC_ARN: !Ref PatientNotificationsTopicArn
-          DOCTOR_NOTIFICATIONS_TOPIC_ARN: !Ref DoctorNotificationsTopic
-          HOLD_DURATION_SECONDS: !Ref HoldDurationSeconds
-          NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
-
   ClaimTargetFunction:
     Type: AWS::Lambda::Function
     Metadata:
@@ -1192,7 +1138,7 @@ Resources:
               "Next": "RescheduleSucceeded"
             },
             "RescheduleSucceeded": {"Type": "Succeed"},
-            "RescheduleSucceededEventPending": {"Type": "Fail", "Error": "OUTBOX_WRITE_FAILED", "Cause": "Appointment moved; event outbox requires operational recovery."},
+            "RescheduleSucceededEventPending": {"Type": "Fail", "Error": "EVENT_PUBLISH_FAILED", "Cause": "Appointment moved; event publishing requires operational recovery."},
             "RescheduleRejected": {"Type": "Fail", "Error": "RESCHEDULE_COMPENSATED", "Cause": "Reschedule failed; compensation path completed."},
             "ManualReconciliationRequired": {"Type": "Fail", "Error": "RESCHEDULE_MANUAL_RECONCILIATION", "Cause": "Compensation failed; inspect execution history and reconcile the appointment and slot counters."}
           }
@@ -1221,22 +1167,9 @@ Resources:
               - Effect: Allow
                 Action: [lambda:InvokeFunction]
                 Resource:
-                  - !GetAtt WorkflowFunction.Arn
                   - !GetAtt ExpireOffersFunction.Arn
                   - !GetAtt ReminderDispatcherFunction.Arn
                   - !GetAtt NoShowSweeperFunction.Arn
-
-  OutboxDispatchSchedule:
-    Type: AWS::Scheduler::Schedule
-    Properties:
-      Name: !Sub medislot-${Environment}-event-outbox-dispatch
-      FlexibleTimeWindow: {Mode: 'OFF'}
-      ScheduleExpression: rate(1 minute)
-      State: ENABLED
-      Target:
-        Arn: !GetAtt WorkflowFunction.Arn
-        RoleArn: !GetAtt SchedulerRole.Arn
-        Input: '{}'
 
   HoldExpirySchedule:
     Type: AWS::Scheduler::Schedule
@@ -1581,12 +1514,6 @@ Resources:
                     "AWS/Lambda",
                     "Invocations",
                     "FunctionName",
-                    "medislot-${Environment}-workflow-dispatch"
-                  ],
-                  [
-                    "AWS/Lambda",
-                    "Invocations",
-                    "FunctionName",
                     "medislot-${Environment}-notification-consumer"
                   ],
                   [
@@ -1639,12 +1566,6 @@ Resources:
                     "Errors",
                     "FunctionName",
                     "medislot-${Environment}-app-router"
-                  ],
-                  [
-                    "AWS/Lambda",
-                    "Errors",
-                    "FunctionName",
-                    "medislot-${Environment}-workflow-dispatch"
                   ],
                   [
                     "AWS/Lambda",
@@ -1707,12 +1628,6 @@ Resources:
                     "AWS/Lambda",
                     "Duration",
                     "FunctionName",
-                    "medislot-${Environment}-workflow-dispatch"
-                  ],
-                  [
-                    "AWS/Lambda",
-                    "Duration",
-                    "FunctionName",
                     "medislot-${Environment}-notification-consumer"
                   ],
                   [
@@ -1765,12 +1680,6 @@ Resources:
                     "Throttles",
                     "FunctionName",
                     "medislot-${Environment}-app-router"
-                  ],
-                  [
-                    "AWS/Lambda",
-                    "Throttles",
-                    "FunctionName",
-                    "medislot-${Environment}-workflow-dispatch"
                   ],
                   [
                     "AWS/Lambda",
@@ -2369,27 +2278,6 @@ Resources:
       Dimensions:
         - Name: FunctionName
           Value: !Sub "medislot-${Environment}-app-router"
-  LambdaWorkflowDispatchAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-      AlarmName: !Sub medislot-${Environment}-lambdaworkflowdispatch
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref OperationsTopic]
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub "medislot-${Environment}-workflow-dispatch"
   LambdaNotificationConsumerAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
