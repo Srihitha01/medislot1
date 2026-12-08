@@ -2884,15 +2884,15 @@ def _book_appointment(event, user_id, role, offer=None):
                 (int(patient_id), int(doctor_id)),
             )
             doctor_active_count = int((policy_cur.fetchone() or {}).get("doctor_active_count", 0))
-            if doctor_active_count >= 3:
+            if doctor_active_count >= 5:
                 conn.rollback()
                 _delete_idempotency_record(idem_table, idem_key)
                 logger.info(
-                    "BOOKING_REJECTED_DOCTOR_ACTIVE_LIMIT patientId=%s doctorId=%s activeCount=%s limit=3",
+                    "BOOKING_REJECTED_DOCTOR_ACTIVE_LIMIT patientId=%s doctorId=%s activeCount=%s limit=5",
                     patient_id, doctor_id, doctor_active_count,
                 )
                 return _response(409, {
-                    "message": "You already have 3 active appointments with this doctor. Complete or cancel an existing appointment before booking another."
+                    "message": "You already have 5 active appointments with this doctor. Complete or cancel an existing appointment before booking another."
                 })
 
         # OCC on the slot item. Every competing writer must present the version
