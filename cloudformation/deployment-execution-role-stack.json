@@ -176,7 +176,9 @@
                     "dynamodb:UntagResource",
                     "dynamodb:ListTagsOfResource"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-*"
+                  }
                 },
                 {
                   "Sid": "S3Provisioning",
@@ -200,7 +202,20 @@
                     "s3:DeleteObject",
                     "s3:AbortMultipartUpload"
                   ],
-                  "Resource": "*"
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*/*"
+                    }
+                  ]
                 },
                 {
                   "Sid": "SqsProvisioning",
@@ -215,7 +230,9 @@
                     "sqs:UntagQueue",
                     "sqs:ListQueueTags"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*"
+                  }
                 },
                 {
                   "Sid": "EventBridgeAndSchedulerProvisioning",
@@ -256,7 +273,9 @@
                     "states:TagResource",
                     "states:UntagResource"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-*"
+                  }
                 },
                 {
                   "Sid": "CloudWatchAndLogsProvisioning",
@@ -309,35 +328,38 @@
                     "ssm:RemoveTagsFromResource",
                     "ssm:ListTagsForResource"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medislot/${Environment}/*"
+                  }
                 },
                 {
                   "Sid": "KmsKeyAndGrantOperations",
                   "Effect": "Allow",
                   "Action": [
-                    "kms:CreateKey",
                     "kms:DescribeKey",
-                    "kms:EnableKey",
-                    "kms:DisableKey",
-                    "kms:ScheduleKeyDeletion",
-                    "kms:CancelKeyDeletion",
-                    "kms:CreateAlias",
-                    "kms:UpdateAlias",
-                    "kms:DeleteAlias",
-                    "kms:TagResource",
-                    "kms:UntagResource",
-                    "kms:PutKeyPolicy",
-                    "kms:GetKeyPolicy",
-                    "kms:ListResourceTags",
                     "kms:CreateGrant",
-                    "kms:ListGrants",
-                    "kms:RevokeGrant",
-                    "kms:Encrypt",
                     "kms:Decrypt",
                     "kms:GenerateDataKey",
                     "kms:GenerateDataKeyWithoutPlaintext"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:ViaService": [
+                        {
+                          "Fn::Sub": "rds.${AWS::Region}.${AWS::URLSuffix}"
+                        },
+                        {
+                          "Fn::Sub": "ssm.${AWS::Region}.${AWS::URLSuffix}"
+                        },
+                        {
+                          "Fn::Sub": "ec2.${AWS::Region}.${AWS::URLSuffix}"
+                        }
+                      ]
+                    }
+                  }
                 },
                 {
                   "Sid": "BudgetProvisioning",
@@ -420,7 +442,18 @@
                   "Action": [
                     "iam:CreateServiceLinkedRole"
                   ],
-                  "Resource": "*"
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:AWSServiceName": [
+                        "rds.amazonaws.com",
+                        "lambda.amazonaws.com",
+                        "elasticloadbalancing.amazonaws.com",
+                        "apigateway.amazonaws.com",
+                        "spot.amazonaws.com"
+                      ]
+                    }
+                  }
                 }
               ]
             }

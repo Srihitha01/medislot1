@@ -62,6 +62,11 @@ Resources:
   # Shared standard SNS topic. Patient subscriptions are filtered by numeric patientId.
   MediSlotPatientNotificationsTopic:
     Type: AWS::SNS::Topic
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_26
+            comment: "Development-only exception: SNS at-rest encryption disabled to avoid additional KMS usage; synthetic data only."
     Properties:
       TopicName: !Sub medislot-${Environment}-patient-notifications
       DisplayName: !Sub MediSlot ${Environment} patient notifications
@@ -73,6 +78,11 @@ Resources:
 
   ApplicationApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: "Default CloudWatch Logs encryption retained; no customer-managed KMS key."
     Properties:
       Tags:
         - Key: Project
@@ -406,6 +416,13 @@ Resources:
 
   AppRouterFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled by default for development.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot

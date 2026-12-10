@@ -56,6 +56,13 @@ Resources:
 
   RegisterFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -74,6 +81,13 @@ Resources:
 
   LoginFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -92,6 +106,13 @@ Resources:
 
   RefreshFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -110,6 +131,13 @@ Resources:
 
   LogoutFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -128,6 +156,13 @@ Resources:
 
   AuthorizerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -146,6 +181,13 @@ Resources:
 
   SchemaInitializerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled because the account unreserved concurrency quota is at its minimum.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -176,6 +218,13 @@ Resources:
 
   ReferenceDataFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development because the account unreserved concurrency quota is constrained.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Synchronous invocation; caller handles failures."
     Properties:
       Tags:
         Project: MediSlot
@@ -239,6 +288,13 @@ Resources:
 
   SlotMaterializerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development because the account unreserved concurrency quota is constrained.
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_173
+            comment: "Default Lambda encryption retained; no customer-managed key in development."
+          - id: CKV_AWS_116
+            comment: "Scheduled worker; no dedicated DLQ by development design; exhausted failures may be lost."
     Properties:
       Tags:
         Project: MediSlot

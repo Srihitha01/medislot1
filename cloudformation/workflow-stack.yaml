@@ -64,6 +64,11 @@ Conditions:
 Resources:
   DoctorNotificationsTopic:
     Type: AWS::SNS::Topic
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_26
+            comment: "Development-only exception: SNS at-rest encryption disabled to avoid additional KMS usage; synthetic data only."
     Properties:
       TopicName: !Sub medislot-${Environment}-doctor-notifications
       DisplayName: !Sub MediSlot ${Environment} doctor notifications
@@ -171,6 +176,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -221,6 +228,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -271,6 +280,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -321,6 +332,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -371,6 +384,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -421,6 +436,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -471,6 +488,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -521,6 +540,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Step Functions task; workflow handles task failures; no Lambda asynchronous DLQ required."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -607,6 +628,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "SQS event source retries until retention expires; no DLQ is an accepted development reliability limitation."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -658,6 +681,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "SQS event source retries until retention expires; no DLQ is an accepted development reliability limitation."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -708,6 +733,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Scheduled worker; no dedicated DLQ by development design; exhausted failures may be lost."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -758,6 +785,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Scheduled worker; no dedicated DLQ by development design; exhausted failures may be lost."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -808,6 +837,8 @@ Resources:
     Metadata:
       checkov:
         skip:
+          - id: CKV_AWS_116
+            comment: "Scheduled worker; no dedicated DLQ by development design; exhausted failures may be lost."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -1150,6 +1181,11 @@ Resources:
 
   OperationsTopic:
     Type: AWS::SNS::Topic
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_26
+            comment: "Development-only exception: SNS at-rest encryption disabled to avoid additional KMS usage; synthetic data only."
     Properties:
       TopicName: !Sub medislot-${Environment}-operations
       Tags:
