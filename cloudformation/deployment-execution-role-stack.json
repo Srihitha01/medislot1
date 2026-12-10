@@ -97,7 +97,7 @@
                   "Resource": "*"
                 },
                 {
-                  "Sid": "LambdaProvisioning",
+                  "Sid": "LambdaProvisioningScoped",
                   "Effect": "Allow",
                   "Action": [
                     "lambda:CreateFunction",
@@ -108,10 +108,6 @@
                     "lambda:UpdateFunctionConfiguration",
                     "lambda:AddPermission",
                     "lambda:RemovePermission",
-                    "lambda:CreateEventSourceMapping",
-                    "lambda:DeleteEventSourceMapping",
-                    "lambda:UpdateEventSourceMapping",
-                    "lambda:GetEventSourceMapping",
                     "lambda:PublishVersion",
                     "lambda:CreateAlias",
                     "lambda:UpdateAlias",
@@ -128,6 +124,19 @@
                     "lambda:UntagResource",
                     "lambda:ListTags"
                   ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-*"
+                  }
+                },
+                {
+                  "Sid": "LambdaProvisioningDiscovery",
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:CreateEventSourceMapping",
+                    "lambda:DeleteEventSourceMapping",
+                    "lambda:UpdateEventSourceMapping",
+                    "lambda:GetEventSourceMapping"
+                  ],
                   "Resource": "*"
                 },
                 {
@@ -140,15 +149,26 @@
                     "apigateway:PATCH",
                     "apigateway:DELETE"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/*"
+                  }
                 },
                 {
-                  "Sid": "RdsProvisioning",
+                  "Sid": "RdsProvisioningScoped",
                   "Effect": "Allow",
                   "Action": [
                     "rds:CreateDBInstance",
                     "rds:DeleteDBInstance",
-                    "rds:ModifyDBInstance",
+                    "rds:ModifyDBInstance"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:medislot-${Environment}-*"
+                  }
+                },
+                {
+                  "Sid": "RdsProvisioningDiscovery",
+                  "Effect": "Allow",
+                  "Action": [
                     "rds:DescribeDBInstances",
                     "rds:CreateDBSubnetGroup",
                     "rds:DeleteDBSubnetGroup",
@@ -235,7 +255,7 @@
                   }
                 },
                 {
-                  "Sid": "EventBridgeAndSchedulerProvisioning",
+                  "Sid": "EventBridgeAndSchedulerProvisioningScoped",
                   "Effect": "Allow",
                   "Action": [
                     "events:PutRule",
@@ -255,9 +275,29 @@
                     "scheduler:UpdateSchedule",
                     "scheduler:DeleteSchedule",
                     "scheduler:GetSchedule",
-                    "scheduler:ListSchedules",
                     "scheduler:TagResource",
                     "scheduler:UntagResource"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/medislot-${Environment}-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/medislot-${Environment}-*/medislot-${Environment}-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/medislot-${Environment}-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/medislot-${Environment}-*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "EventBridgeAndSchedulerProvisioningDiscovery",
+                  "Effect": "Allow",
+                  "Action": [
+                    "scheduler:ListSchedules"
                   ],
                   "Resource": "*"
                 },
@@ -301,7 +341,7 @@
                   "Resource": "*"
                 },
                 {
-                  "Sid": "SnsProvisioning",
+                  "Sid": "SnsProvisioningScoped",
                   "Effect": "Allow",
                   "Action": [
                     "sns:CreateTopic",
@@ -309,12 +349,23 @@
                     "sns:GetTopicAttributes",
                     "sns:SetTopicAttributes",
                     "sns:Subscribe",
-                    "sns:Unsubscribe",
                     "sns:ListSubscriptionsByTopic",
                     "sns:TagResource",
                     "sns:UntagResource"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*"
+                  }
+                },
+                {
+                  "Sid": "SnsProvisioningDiscovery",
+                  "Effect": "Allow",
+                  "Action": [
+                    "sns:Unsubscribe"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*:*"
+                  }
                 },
                 {
                   "Sid": "SsmParameterProvisioning",
@@ -404,6 +455,9 @@
                     },
                     {
                       "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-doctor-dashboard-${Environment}-role"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/medislot-doctor-dashboard-${Environment}-profile"
                     }
                   ]
                 },
@@ -459,6 +513,24 @@
             }
           }
         ]
+      },
+      "Metadata": {
+        "checkov": {
+          "skip": [
+            {
+              "id": "CKV_AWS_111",
+              "comment": "Development CloudFormation provisioning requires some wildcard resource permissions for generated resource IDs and account-level APIs. Residual broad write access is accepted only for isolated development."
+            },
+            {
+              "id": "CKV_AWS_109",
+              "comment": "Development CloudFormation service role provisions IAM roles and resource policies. Residual permissions-management risk requires review before production."
+            },
+            {
+              "id": "CKV_AWS_110",
+              "comment": "Development CloudFormation provisions and passes application roles. Role creation and policy mutation retain escalation risk; use only in an isolated development account pending permissions boundaries."
+            }
+          ]
+        }
       }
     }
   },

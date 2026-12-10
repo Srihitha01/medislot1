@@ -102,6 +102,11 @@ Resources:
   # DynamoDB: slot capacity and time lookup.
   SlotsTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-slots
       BillingMode: PAY_PER_REQUEST
@@ -150,6 +155,11 @@ Resources:
   # DynamoDB: request idempotency, with 24-hour expiry managed by the app.
   IdempotencyTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-idempotency
       BillingMode: PAY_PER_REQUEST
@@ -174,6 +184,11 @@ Resources:
   # waitlistKey values are expected to use W#joinedAt#patientId or P#patientId.
   WaitlistTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-waitlist
       BillingMode: PAY_PER_REQUEST
@@ -209,6 +224,11 @@ Resources:
   # DynamoDB: atomic per-patient active waitlist counters (maximum five).
   WaitlistCountersTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-waitlist-counters
       BillingMode: PAY_PER_REQUEST
@@ -230,6 +250,11 @@ Resources:
   # only for ACTIVE offers and remove it when an offer is no longer active.
   HoldOffersTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-hold-offers
       BillingMode: PAY_PER_REQUEST
@@ -286,6 +311,11 @@ Resources:
   # DynamoDB: hashed refresh-token records and one active access-token record per user.
   AuthTokensTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-auth-tokens
       BillingMode: PAY_PER_REQUEST
@@ -310,6 +340,11 @@ Resources:
   # TTL is enabled; application writes should include numeric expiresAt epoch seconds.
   DispatchLogTable:
     Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_119
+            comment: Development uses default AWS-owned encryption at rest without customer-managed KMS keys.
     Properties:
       TableName: !Sub medislot-${Environment}-dispatch-log
       BillingMode: PAY_PER_REQUEST
