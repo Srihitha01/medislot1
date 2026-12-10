@@ -19,27 +19,9 @@ Parameters:
       - test
       - prod
 
-  GitHubOwner:
-    Type: String
-    Default: Srihitha01
-
-  GitHubRepository:
-    Type: String
-    Default: medislot1
-
-  # Immutable IDs are included in GitHub's OIDC subject for repositories
-  # using GitHub's immutable subject-claim format.
-  GitHubOwnerId:
-    Type: String
-    Default: "168816985"
-
-  GitHubRepositoryId:
-    Type: String
-    Default: "1434045145"
-
 Resources:
   # ---------------------------------------------------------
-  # GitHub Actions deployment role
+  # Register Lambda role
   # ---------------------------------------------------------
   RegisterLambdaRole:
     Type: AWS::IAM::Role
