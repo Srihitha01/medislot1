@@ -1,0 +1,989 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageMediSlotStacks",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:DescribeStackResource",
+        "cloudformation:ValidateTemplate",
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "cloudformation:ListChangeSets",
+        "cloudformation:GetTemplate",
+        "cloudformation:GetTemplateSummary",
+        "cloudformation:DescribeStackResourceDrifts"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
+      ]
+    },
+    {
+      "Sid": "AllowSAMTransformChangeSet",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:ap-south-1:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "ReadCloudFormationDeploymentState",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DescribeAccountLimits",
+        "cloudformation:ListStacks",
+        "cloudformation:ListExports",
+        "cloudformation:ListImports"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadArtifactBucketMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ms-837780418987-dev-art-*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotDeploymentArtifacts",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ms-837780418987-dev-art-*/medislot/*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotParameters",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:GetParameter",
+        "ssm:GetParameters",
+        "ssm:AddTagsToResource"
+      ],
+      "Resource": [
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/password",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/app-password",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/auth/jwt-secret",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/host",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/port",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/name",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/refund/policy"
+      ]
+    },
+    {
+      "Sid": "ReadUbuntuDashboardAmiParameter",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetParameter",
+        "ssm:GetParameters"
+      ],
+      "Resource": [
+        "arn:aws:ssm:ap-south-1::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotRDSSubnetGroups",
+      "Effect": "Allow",
+      "Action": [
+        "rds:CreateDBSubnetGroup",
+        "rds:DescribeDBSubnetGroups",
+        "rds:ModifyDBSubnetGroup",
+        "rds:DeleteDBSubnetGroup",
+        "rds:AddTagsToResource",
+        "rds:RemoveTagsFromResource",
+        "rds:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:rds:ap-south-1:837780418987:subgrp:medislot-data-dev-*"
+    },
+    {
+      "Sid": "ManageMediSlotPatientNotificationTopic",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:TagResource",
+        "sns:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:sns:ap-south-1:837780418987:medislot-dev-patient-notifications"
+      ]
+    },
+    {
+      "Sid": "NetworkAndComputeProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:Describe*",
+        "ec2:CreateVpc",
+        "ec2:DeleteVpc",
+        "ec2:ModifyVpcAttribute",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:CreateInternetGateway",
+        "ec2:DeleteInternetGateway",
+        "ec2:AttachInternetGateway",
+        "ec2:DetachInternetGateway",
+        "ec2:CreateSubnet",
+        "ec2:DeleteSubnet",
+        "ec2:ModifySubnetAttribute",
+        "ec2:CreateRouteTable",
+        "ec2:DeleteRouteTable",
+        "ec2:CreateRoute",
+        "ec2:DeleteRoute",
+        "ec2:ReplaceRoute",
+        "ec2:AssociateRouteTable",
+        "ec2:DisassociateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:DeleteSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:CreateVpcEndpoint",
+        "ec2:DeleteVpcEndpoints",
+        "ec2:ModifyVpcEndpoint",
+        "ec2:RunInstances",
+        "ec2:TerminateInstances",
+        "ec2:CreateVolume",
+        "ec2:AllocateAddress",
+        "ec2:ReleaseAddress",
+        "ec2:AssociateAddress",
+        "ec2:DisassociateAddress",
+        "ec2:MonitorInstances",
+        "ec2:UnmonitorInstances",
+        "ec2:ModifyInstanceAttribute",
+        "ec2:ModifySecurityGroupRules",
+        "ec2:ModifyNetworkInterfaceAttribute"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "LambdaProvisioningScoped",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:PublishVersion",
+        "lambda:CreateAlias",
+        "lambda:UpdateAlias",
+        "lambda:DeleteAlias",
+        "lambda:ListVersionsByFunction",
+        "lambda:ListAliases",
+        "lambda:PutFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:PutFunctionEventInvokeConfig",
+        "lambda:UpdateFunctionEventInvokeConfig",
+        "lambda:DeleteFunctionEventInvokeConfig",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags",
+        "lambda:InvokeFunction",
+        "lambda:GetPolicy",
+        "lambda:GetFunctionConcurrency",
+        "lambda:ListFunctionEventInvokeConfigs"
+      ],
+      "Resource": "arn:aws:lambda:ap-south-1:837780418987:function:medislot-dev-*"
+    },
+    {
+      "Sid": "LambdaProvisioningDiscovery",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:GetEventSourceMapping"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ApiGatewayProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET",
+        "apigateway:POST",
+        "apigateway:PUT",
+        "apigateway:PATCH",
+        "apigateway:DELETE"
+      ],
+      "Resource": "arn:aws:apigateway:ap-south-1::/*"
+    },
+    {
+      "Sid": "RdsProvisioningScoped",
+      "Effect": "Allow",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:DeleteDBInstance",
+        "rds:ModifyDBInstance"
+      ],
+      "Resource": "arn:aws:rds:ap-south-1:837780418987:db:medislot-dev-*"
+    },
+    {
+      "Sid": "RdsProvisioningDiscovery",
+      "Effect": "Allow",
+      "Action": [
+        "rds:DescribeDBInstances",
+        "rds:CreateDBSubnetGroup",
+        "rds:DeleteDBSubnetGroup",
+        "rds:ModifyDBSubnetGroup",
+        "rds:DescribeDBSubnetGroups",
+        "rds:AddTagsToResource",
+        "rds:RemoveTagsFromResource",
+        "rds:ListTagsForResource",
+        "rds:DescribeDBEngineVersions",
+        "rds:DescribeDBParameterGroups",
+        "rds:DescribeOptionGroups"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DynamoDbProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:UpdateContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:UpdateTimeToLive",
+        "dynamodb:TagResource",
+        "dynamodb:UntagResource",
+        "dynamodb:ListTagsOfResource"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-south-1:837780418987:table/medislot-dev-*"
+    },
+    {
+      "Sid": "S3Provisioning",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:DeleteBucket",
+        "s3:PutBucketPolicy",
+        "s3:GetBucketPolicy",
+        "s3:DeleteBucketPolicy",
+        "s3:PutBucketTagging",
+        "s3:GetBucketTagging",
+        "s3:PutEncryptionConfiguration",
+        "s3:GetEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketVersioning",
+        "s3:PutBucketLogging",
+        "s3:GetBucketLogging",
+        "s3:PutBucketCORS",
+        "s3:GetBucketCORS",
+        "s3:PutLifecycleConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:PutBucketOwnershipControls",
+        "s3:GetBucketOwnershipControls",
+        "s3:DeleteBucketOwnershipControls",
+        "s3:GetBucketPolicyStatus",
+        "s3:ListBucketVersions",
+        "s3:DeleteObjectVersion"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ms-837780418987-dev-*",
+        "arn:aws:s3:::ms-837780418987-dev-*/*",
+        "arn:aws:s3:::medislot-*",
+        "arn:aws:s3:::medislot-*/*",
+        "arn:aws:s3:::medislot-data-dev-*",
+        "arn:aws:s3:::medislot-data-dev-*/*"
+      ]
+    },
+    {
+      "Sid": "SqsProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": "arn:aws:sqs:ap-south-1:837780418987:medislot-dev-*"
+    },
+    {
+      "Sid": "EventBridgeAndSchedulerProvisioningScoped",
+      "Effect": "Allow",
+      "Action": [
+        "events:PutRule",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:EnableRule",
+        "events:DisableRule",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:CreateEventBus",
+        "events:DeleteEventBus",
+        "events:DescribeEventBus",
+        "scheduler:CreateSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule",
+        "scheduler:GetSchedule",
+        "scheduler:TagResource",
+        "scheduler:UntagResource",
+        "events:ListTagsForResource",
+        "scheduler:ListTagsForResource"
+      ],
+      "Resource": [
+        "arn:aws:events:ap-south-1:837780418987:rule/medislot-dev-*",
+        "arn:aws:events:ap-south-1:837780418987:rule/medislot-dev-*/medislot-dev-*",
+        "arn:aws:events:ap-south-1:837780418987:event-bus/medislot-dev-*",
+        "arn:aws:scheduler:ap-south-1:837780418987:schedule/default/medislot-dev-*"
+      ]
+    },
+    {
+      "Sid": "EventBridgeAndSchedulerProvisioningDiscovery",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:ListSchedules"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "StepFunctionsProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "states:CreateStateMachine",
+        "states:UpdateStateMachine",
+        "states:DeleteStateMachine",
+        "states:DescribeStateMachine",
+        "states:ListTagsForResource",
+        "states:TagResource",
+        "states:UntagResource"
+      ],
+      "Resource": "arn:aws:states:ap-south-1:837780418987:stateMachine:medislot-dev-*"
+    },
+    {
+      "Sid": "CloudWatchAndLogsProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource",
+        "cloudwatch:PutDashboard",
+        "cloudwatch:GetDashboard",
+        "cloudwatch:DeleteDashboards",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:DescribeLogGroups",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "cloudwatch:ListTagsForResource",
+        "logs:ListTagsLogGroup",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SnsProvisioningScoped",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:ListSubscriptionsByTopic",
+        "sns:TagResource",
+        "sns:UntagResource",
+        "sns:GetSubscriptionAttributes",
+        "sns:SetSubscriptionAttributes",
+        "sns:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:sns:ap-south-1:837780418987:medislot-dev-*"
+    },
+    {
+      "Sid": "SnsProvisioningDiscovery",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Unsubscribe",
+        "sns:GetSubscriptionAttributes",
+        "sns:SetSubscriptionAttributes"
+      ],
+      "Resource": "arn:aws:sns:ap-south-1:837780418987:medislot-dev-*:*"
+    },
+    {
+      "Sid": "SsmParameterProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:GetParameter",
+        "ssm:GetParameters",
+        "ssm:DeleteParameter",
+        "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource",
+        "ssm:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/*"
+    },
+    {
+      "Sid": "KmsKeyAndGrantOperations",
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext"
+      ],
+      "Resource": "arn:aws:kms:ap-south-1:837780418987:key/*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": [
+            "rds.ap-south-1.amazonaws.com",
+            "ssm.ap-south-1.amazonaws.com",
+            "ec2.ap-south-1.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BudgetProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "budgets:CreateBudget",
+        "budgets:ModifyBudget",
+        "budgets:DeleteBudget",
+        "budgets:ViewBudget"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "MediSlotIamRoleAndInstanceProfileProvisioning",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::837780418987:role/medislot-dev-*",
+        "arn:aws:iam::837780418987:role/medislot-doctor-dashboard-dev-role",
+        "arn:aws:iam::837780418987:instance-profile/medislot-doctor-dashboard-dev-profile"
+      ]
+    },
+    {
+      "Sid": "PassMediSlotRolesToTheirAwsServices",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::837780418987:role/medislot-dev-*",
+        "arn:aws:iam::837780418987:role/medislot-doctor-dashboard-dev-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "cloudformation.amazonaws.com",
+            "lambda.amazonaws.com",
+            "ec2.amazonaws.com",
+            "events.amazonaws.com",
+            "scheduler.amazonaws.com",
+            "monitoring.rds.amazonaws.com",
+            "apigateway.amazonaws.com",
+            "states.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "CreateRequiredServiceLinkedRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateServiceLinkedRole"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": [
+            "rds.amazonaws.com",
+            "lambda.amazonaws.com",
+            "elasticloadbalancing.amazonaws.com",
+            "apigateway.amazonaws.com",
+            "spot.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LaunchDoctorDashboardEc2Instance",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:RunInstances"
+      ],
+      "Resource": [
+        "arn:aws:ec2:ap-south-1:837780418987:instance/*",
+        "arn:aws:ec2:ap-south-1::image/ami-*",
+        "arn:aws:ec2:ap-south-1:837780418987:subnet/*",
+        "arn:aws:ec2:ap-south-1:837780418987:network-interface/*",
+        "arn:aws:ec2:ap-south-1:837780418987:security-group/*",
+        "arn:aws:ec2:ap-south-1:837780418987:volume/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "ec2:InstanceType": [
+            "t3.small",
+            "t3.medium"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ManageDoctorDashboardSecurityGroups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateSecurityGroup",
+        "ec2:DeleteSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:RevokeSecurityGroupEgress"
+      ],
+      "Resource": [
+        "arn:aws:ec2:ap-south-1:837780418987:security-group/*",
+        "arn:aws:ec2:ap-south-1:837780418987:vpc/*"
+      ]
+    },
+    {
+      "Sid": "ManageDoctorDashboardInstances",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:TerminateInstances",
+        "ec2:MonitorInstances",
+        "ec2:UnmonitorInstances"
+      ],
+      "Resource": [
+        "arn:aws:ec2:ap-south-1:837780418987:instance/*"
+      ]
+    },
+    {
+      "Sid": "CreateDoctorDashboardVolumes",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVolume"
+      ],
+      "Resource": [
+        "arn:aws:ec2:ap-south-1:837780418987:volume/*"
+      ]
+    },
+    {
+      "Sid": "TagDoctorDashboardEc2Resources",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateTags",
+        "ec2:DeleteTags"
+      ],
+      "Resource": [
+        "arn:aws:ec2:ap-south-1:837780418987:instance/*",
+        "arn:aws:ec2:ap-south-1:837780418987:volume/*",
+        "arn:aws:ec2:ap-south-1:837780418987:security-group/*"
+      ]
+    },
+    {
+      "Sid": "DescribeEc2ResourcesForDoctorDashboardDeployment",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:Describe*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ManageOperationsAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource",
+        "cloudwatch:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:cloudwatch:ap-south-1:837780418987:alarm:medislot-dev-*"
+    },
+    {
+      "Sid": "ManageOperationsDashboard",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutDashboard",
+        "cloudwatch:GetDashboard",
+        "cloudwatch:DeleteDashboards"
+      ],
+      "Resource": [
+        "arn:aws:cloudwatch::837780418987:dashboard/medislot-operations",
+        "arn:aws:cloudwatch::837780418987:dashboard/medislot-operations-dev"
+      ]
+    },
+    {
+      "Sid": "ManageOperationsTopics",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:TagResource",
+        "sns:UntagResource",
+        "sns:Subscribe",
+        "sns:ListSubscriptionsByTopic"
+      ],
+      "Resource": [
+        "arn:aws:sns:ap-south-1:837780418987:medislot-dev-operations",
+        "arn:aws:sns:ap-south-1:837780418987:medislot-dev-doctor-notifications"
+      ]
+    },
+    {
+      "Sid": "ManageOperationsSubscription",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Unsubscribe",
+        "sns:GetSubscriptionAttributes",
+        "sns:SetSubscriptionAttributes"
+      ],
+      "Resource": "arn:aws:sns:ap-south-1:837780418987:medislot-dev-operations:*"
+    },
+    {
+      "Sid": "ManageOperationsBudget",
+      "Effect": "Allow",
+      "Action": [
+        "budgets:ViewBudget",
+        "budgets:ModifyBudget"
+      ],
+      "Resource": "arn:aws:budgets::837780418987:budget/medislot-dev-monthly"
+    },
+    {
+      "Sid": "ManageMediSlotDynamoDBTables",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:ListTagsOfResource",
+        "dynamodb:TagResource",
+        "dynamodb:UntagResource",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:UpdateTimeToLive",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:UpdateContinuousBackups"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:ap-south-1:837780418987:table/medislot-dev-*",
+        "arn:aws:dynamodb:ap-south-1:837780418987:table/medislot-dev-*/index/*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotWorkflowLambdaFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:CreateEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping",
+        "lambda:GetEventSourceMapping",
+        "lambda:ListEventSourceMappings",
+        "lambda:TagResource",
+        "lambda:UntagResource"
+      ],
+      "Resource": "arn:aws:lambda:ap-south-1:837780418987:function:medislot-dev-*"
+    },
+    {
+      "Sid": "ManageMediSlotWorkflowEventBridge",
+      "Effect": "Allow",
+      "Action": [
+        "events:CreateEventBus",
+        "events:DeleteEventBus",
+        "events:DescribeEventBus",
+        "events:PutRule",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:TagResource",
+        "events:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:events:ap-south-1:837780418987:event-bus/medislot-dev-events",
+        "arn:aws:events:ap-south-1:837780418987:rule/medislot-dev-*",
+        "arn:aws:events:ap-south-1:837780418987:rule/medislot-dev-events/*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotWorkflowQueues",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": "arn:aws:sqs:ap-south-1:837780418987:medislot-dev-*"
+    },
+    {
+      "Sid": "ManageMediSlotWorkflowSchedules",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:CreateSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule",
+        "scheduler:GetSchedule",
+        "scheduler:ListSchedules"
+      ],
+      "Resource": "arn:aws:scheduler:ap-south-1:837780418987:schedule/default/medislot-dev-*"
+    },
+    {
+      "Sid": "ManageMediSlotRescheduleStateMachine",
+      "Effect": "Allow",
+      "Action": [
+        "states:CreateStateMachine",
+        "states:UpdateStateMachine",
+        "states:DeleteStateMachine",
+        "states:DescribeStateMachine",
+        "states:ListTagsForResource",
+        "states:TagResource",
+        "states:UntagResource"
+      ],
+      "Resource": "arn:aws:states:ap-south-1:837780418987:stateMachine:medislot-dev-reschedule-saga"
+    },
+    {
+      "Sid": "ManageMediSlotLambdaExecutionRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::837780418987:role/medislot-dev-register-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-login-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-refresh-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-logout-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-authorizer-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-app-router-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-slot-scheduler-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-slot-materializer-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-workflow-lambda-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-reschedule-sfn-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-scheduler-invoke-role",
+        "arn:aws:iam::837780418987:role/medislot-dev-cloudformation-execution-role"
+      ]
+    },
+    {
+      "Sid": "ManageRDSEnhancedMonitoringRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-rds-enhanced-monitoring"
+    },
+    {
+      "Sid": "PassRDSEnhancedMonitoringRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-rds-enhanced-monitoring",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "monitoring.rds.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "AttachRDSEnhancedMonitoringPolicy",
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-rds-enhanced-monitoring",
+      "Condition": {
+        "ArnEquals": {
+          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+        }
+      }
+    },
+    {
+      "Sid": "PassSlotSchedulerRoleToEventBridgeScheduler",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-slot-scheduler-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "scheduler.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassWorkflowSchedulerRoleToEventBridgeScheduler",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-scheduler-invoke-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "scheduler.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassWorkflowStateMachineRoleToStepFunctions",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-reschedule-sfn-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "states.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassWorkflowLambdaRoleToLambda",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-workflow-lambda-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ManageDoctorDashboardInstanceRoleAndProfile",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::837780418987:role/medislot-doctor-dashboard-dev-role",
+        "arn:aws:iam::837780418987:instance-profile/medislot-doctor-dashboard-dev-profile"
+      ]
+    },
+    {
+      "Sid": "PassDoctorDashboardRoleToEC2",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::837780418987:role/medislot-doctor-dashboard-dev-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ec2.amazonaws.com"
+        }
+      }
+    }
+  ]
+}

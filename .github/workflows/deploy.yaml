@@ -29,7 +29,6 @@ env:
   API_STACK: medislot-api-dev
   WORKFLOW_STACK: medislot-workflows-dev
   DASHBOARD_STACK: medislot-doctor-dashboard-dev
-  EXECUTION_ROLE_STACK: medislot-deployment-execution-role-dev
 
 jobs:
 
@@ -155,51 +154,13 @@ jobs:
           output_format: cli
           soft_fail: false
 
-  deploy_execution_role:
-    name: Bootstrap CloudFormation Execution Role
-    needs: validate
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    environment: development
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure AWS credentials using GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          audience: sts.amazonaws.com
-
-      - name: Deploy CloudFormation execution role stack
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Bootstrap this role stack using the GitHub OIDC role. Later application
-          # stacks use this dedicated CloudFormation service role.
-          aws cloudformation deploy \
-            --stack-name "$EXECUTION_ROLE_STACK" \
-            --template-file cloudformation/deployment-execution-role-stack.json \
-            --parameter-overrides Environment="$ENVIRONMENT" \
-            --capabilities CAPABILITY_NAMED_IAM \
-            --region "$AWS_REGION"
-
-          aws cloudformation describe-stacks \
-            --stack-name "$EXECUTION_ROLE_STACK" \
-            --region "$AWS_REGION" \
-            --query 'Stacks[0].StackStatus' \
-            --output text
-
   # ============================================================
   # 2. NETWORK STACK
   # ============================================================
 
   deploy_network:
     name: Deploy Network Stack
-    needs: deploy_execution_role
+    needs: validate
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: development
@@ -261,7 +222,6 @@ jobs:
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
             --template-body file://cloudformation/network-stack.yaml \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
             --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
@@ -478,7 +438,6 @@ jobs:
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
             --template-body file://cloudformation/data-stack.yaml \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
               ParameterKey=DBInstanceClass,ParameterValue=db.t3.micro \
@@ -598,7 +557,6 @@ jobs:
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
             --template-body file://cloudformation/iam-stack.yaml \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
             --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
@@ -810,7 +768,6 @@ jobs:
             --stack-name "$AUTH_STACK" \
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --template-body file:///tmp/auth-packaged.yaml \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
@@ -1223,7 +1180,6 @@ jobs:
             --stack-name "$APP_STACK" \
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --template-body file:///tmp/api-packaged.yaml \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
@@ -1368,7 +1324,6 @@ jobs:
           aws cloudformation create-change-set \
             --stack-name "$WORKFLOW_STACK" --change-set-name "$CHANGE_SET" \
             --change-set-type "$CHANGE_TYPE" \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --template-url "$TEMPLATE_URL" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
@@ -1609,7 +1564,6 @@ jobs:
             --stack-name "$DASHBOARD_STACK" \
             --change-set-name "$change_set" \
             --change-set-type "$change_type" \
-            --role-arn "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/medislot-${ENVIRONMENT}-cloudformation-execution-role" \
             --template-url "$TEMPLATE_URL" \
             --parameters \
               ParameterKey=Environment,ParameterValue="$ENVIRONMENT" \
