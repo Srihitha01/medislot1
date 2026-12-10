@@ -301,7 +301,7 @@ jobs:
   # ============================================================
 
   verify_ssm:
-    name: Verify existing SSM SecureString parameters
+    name: Initialize and verify SSM SecureString parameters
     needs: deploy_network
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -324,7 +324,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           audience: sts.amazonaws.com
 
-      - name: Verify existing SSM SecureString parameters
+      - name: Initialize and verify SSM SecureString parameters
         id: ssm
         shell: bash
         run: |
@@ -333,12 +333,36 @@ jobs:
           get_version() {
             local parameter_name="$1"
             local output_name="$2"
-            local version
-            version=$(aws ssm get-parameter --name "$parameter_name" \
-              --query Parameter.Version --output text --region "$AWS_REGION")
-            if [[ -z "$version" || "$version" == "None" ]]; then
-              echo "::error::Required SSM SecureString parameter is missing: $parameter_name"
-              exit 1
+            local result version value type
+
+            if result=$(aws ssm get-parameter --name "$parameter_name" \
+              --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION" 2>&1); then
+              echo "Reusing existing parameter: $parameter_name"
+            elif [[ "$result" == *"ParameterNotFound"* ]]; then
+              # 64 hex characters fit RDS MySQL password constraints.
+              value=$(openssl rand -hex 32)
+              echo "::add-mask::$value"
+              if result=$(aws ssm put-parameter --name "$parameter_name" \
+                --type SecureString --tier Standard --no-overwrite \
+                --value "$value" --region "$AWS_REGION" 2>&1); then
+                echo "Created parameter: $parameter_name"
+              elif [[ "$result" == *"ParameterAlreadyExists"* ]]; then
+                echo "Parameter created by another process: $parameter_name"
+              else
+                echo "::error::Unable to create $parameter_name"
+                return 1
+              fi
+              unset value
+              result=$(aws ssm get-parameter --name "$parameter_name" \
+                --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION")
+            else
+              echo "::error::Unable to read $parameter_name: $result"
+              return 1
+            fi
+            read -r type version <<< "$result"
+            if [[ "$type" != "SecureString" || ! "$version" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Expected SecureString with valid version: $parameter_name"
+              return 1
             fi
             echo "$output_name=$version" >> "$GITHUB_OUTPUT"
             echo "Verified $parameter_name (version $version)."
