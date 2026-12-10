@@ -218,6 +218,24 @@
         "arn:aws:iam::837780418987:role/medislot-dev-github-actions-deploy-role",
         "arn:aws:iam::837780418987:policy/medislot-dev-github-deploy-*"
       ]
+    },
+    {
+      "Sid": "ManageExecutionSupplementalPolicy",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:ListEntitiesForPolicy",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::837780418987:policy/medislot-dev-execution-supplemental"
     }
   ]
 }

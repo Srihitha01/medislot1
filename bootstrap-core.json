@@ -49,17 +49,7 @@
         "cloudformation:ListExports",
         "cloudformation:ListImports"
       ],
-      "Resource": [
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-deployment-execution-role-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
-        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
-      ]
+      "Resource": "*"
     },
     {
       "Sid": "ReadArtifactBucketMetadata",
@@ -111,8 +101,23 @@
         "ssm:GetParameters"
       ],
       "Resource": [
-        "arn:aws:ssm:ap-south-1:837780418987:parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+        "arn:aws:ssm:ap-south-1::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
       ]
+    },
+    {
+      "Sid": "ManageMediSlotRDSSubnetGroups",
+      "Effect": "Allow",
+      "Action": [
+        "rds:CreateDBSubnetGroup",
+        "rds:DescribeDBSubnetGroups",
+        "rds:ModifyDBSubnetGroup",
+        "rds:DeleteDBSubnetGroup",
+        "rds:AddTagsToResource",
+        "rds:RemoveTagsFromResource",
+        "rds:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:rds:ap-south-1:837780418987:subgrp:medislot-data-dev-*"
     },
     {
       "Sid": "ManageMediSlotPatientNotificationTopic",
@@ -127,6 +132,26 @@
       ],
       "Resource": [
         "arn:aws:sns:ap-south-1:837780418987:medislot-dev-patient-notifications"
+      ]
+    },
+    {
+      "Sid": "WaitForMediSlotDatabase",
+      "Effect": "Allow",
+      "Action": [
+        "rds:DescribeDBInstances"
+      ],
+      "Resource": "arn:aws:rds:ap-south-1:837780418987:db:medislot-dev-mysql"
+    },
+    {
+      "Sid": "InvokeDeploymentInitializers",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunction",
+        "lambda:InvokeFunction"
+      ],
+      "Resource": [
+        "arn:aws:lambda:ap-south-1:837780418987:function:medislot-dev-schema-init",
+        "arn:aws:lambda:ap-south-1:837780418987:function:medislot-dev-slot-materializer"
       ]
     }
   ]

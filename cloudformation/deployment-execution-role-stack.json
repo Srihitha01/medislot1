@@ -201,43 +201,6 @@
                   }
                 },
                 {
-                  "Sid": "S3Provisioning",
-                  "Effect": "Allow",
-                  "Action": [
-                    "s3:CreateBucket",
-                    "s3:DeleteBucket",
-                    "s3:PutBucketPolicy",
-                    "s3:GetBucketPolicy",
-                    "s3:DeleteBucketPolicy",
-                    "s3:PutBucketTagging",
-                    "s3:GetBucketTagging",
-                    "s3:PutEncryptionConfiguration",
-                    "s3:GetEncryptionConfiguration",
-                    "s3:PutBucketPublicAccessBlock",
-                    "s3:GetBucketPublicAccessBlock",
-                    "s3:GetBucketLocation",
-                    "s3:ListBucket",
-                    "s3:GetObject",
-                    "s3:PutObject",
-                    "s3:DeleteObject",
-                    "s3:AbortMultipartUpload"
-                  ],
-                  "Resource": [
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*"
-                    },
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*/*"
-                    },
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*"
-                    },
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*/*"
-                    }
-                  ]
-                },
-                {
                   "Sid": "SqsProvisioning",
                   "Effect": "Allow",
                   "Action": [
@@ -513,6 +476,161 @@
             }
           }
         ]
+      },
+      "Metadata": {
+        "checkov": {
+          "skip": [
+            {
+              "id": "CKV_AWS_111",
+              "comment": "Development CloudFormation provisioning requires some wildcard resource permissions for generated resource IDs and account-level APIs. Residual broad write access is accepted only for isolated development."
+            },
+            {
+              "id": "CKV_AWS_109",
+              "comment": "Development CloudFormation service role provisions IAM roles and resource policies. Residual permissions-management risk requires review before production."
+            },
+            {
+              "id": "CKV_AWS_110",
+              "comment": "Development CloudFormation provisions and passes application roles. Role creation and policy mutation retain escalation risk; use only in an isolated development account pending permissions boundaries."
+            }
+          ]
+        }
+      }
+    },
+    "MediSlotExecutionSupplementalPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": {
+          "Fn::Sub": "medislot-${Environment}-execution-supplemental"
+        },
+        "Roles": [
+          {
+            "Ref": "MediSlotCloudFormationExecutionRole"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "S3Provisioning",
+              "Effect": "Allow",
+              "Action": [
+                "s3:CreateBucket",
+                "s3:DeleteBucket",
+                "s3:PutBucketPolicy",
+                "s3:GetBucketPolicy",
+                "s3:DeleteBucketPolicy",
+                "s3:PutBucketTagging",
+                "s3:GetBucketTagging",
+                "s3:PutEncryptionConfiguration",
+                "s3:GetEncryptionConfiguration",
+                "s3:PutBucketPublicAccessBlock",
+                "s3:GetBucketPublicAccessBlock",
+                "s3:GetBucketLocation",
+                "s3:ListBucket",
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject",
+                "s3:AbortMultipartUpload",
+                "s3:GetBucketVersioning",
+                "s3:PutBucketVersioning",
+                "s3:GetLifecycleConfiguration",
+                "s3:PutLifecycleConfiguration",
+                "s3:GetBucketLogging",
+                "s3:PutBucketLogging",
+                "s3:GetBucketCORS",
+                "s3:PutBucketCORS",
+                "s3:GetBucketOwnershipControls",
+                "s3:PutBucketOwnershipControls",
+                "s3:GetBucketAcl"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-*/*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-*/*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-data-${Environment}-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::medislot-data-${Environment}-*/*"
+                }
+              ]
+            },
+            {
+              "Sid": "ManageDeploymentManagedPolicies",
+              "Effect": "Allow",
+              "Action": [
+                "iam:CreatePolicy",
+                "iam:DeletePolicy",
+                "iam:GetPolicy",
+                "iam:GetPolicyVersion",
+                "iam:CreatePolicyVersion",
+                "iam:DeletePolicyVersion",
+                "iam:SetDefaultPolicyVersion",
+                "iam:ListPolicyVersions",
+                "iam:ListEntitiesForPolicy",
+                "iam:TagPolicy",
+                "iam:UntagPolicy"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/medislot-${Environment}-github-deploy-*"
+              }
+            },
+            {
+              "Sid": "ReadPublicUbuntuAmi",
+              "Effect": "Allow",
+              "Action": [
+                "ssm:GetParameter",
+                "ssm:GetParameters"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+              }
+            },
+            {
+              "Sid": "ReadAdditionalProvisioningState",
+              "Effect": "Allow",
+              "Action": [
+                "ec2:DescribeVpcAttribute",
+                "ec2:DescribeSecurityGroupRules",
+                "rds:DescribeDBEngineVersions",
+                "rds:DescribeOrderableDBInstanceOptions",
+                "rds:DescribeDBParameterGroups",
+                "rds:DescribeOptionGroups"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "ReadMonitoringAndQueueState",
+              "Effect": "Allow",
+              "Action": [
+                "cloudwatch:ListTagsForResource",
+                "logs:ListTagsLogGroup",
+                "sns:GetSubscriptionAttributes",
+                "sns:SetSubscriptionAttributes"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:medislot-${Environment}-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*medislot-${Environment}-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*:*"
+                }
+              ]
+            }
+          ]
+        }
       },
       "Metadata": {
         "checkov": {
