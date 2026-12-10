@@ -885,12 +885,7 @@
       "Sid": "PassRDSEnhancedMonitoringRole",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-rds-enhanced-monitoring",
-      "Condition": {
-        "StringEquals": {
-          "iam:PassedToService": "monitoring.rds.amazonaws.com"
-        }
-      }
+      "Resource": "arn:aws:iam::837780418987:role/medislot-dev-rds-enhanced-monitoring"
     },
     {
       "Sid": "AttachRDSEnhancedMonitoringPolicy",
