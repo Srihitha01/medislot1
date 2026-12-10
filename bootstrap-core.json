@@ -1,127 +1,133 @@
 {
- "Version": "2012-10-17",
- "Statement": [
-  {
-   "Sid": "ManageMediSlotStacks",
-   "Effect": "Allow",
-   "Action": [
-    "cloudformation:CreateStack",
-    "cloudformation:UpdateStack",
-    "cloudformation:DeleteStack",
-    "cloudformation:DescribeStacks",
-    "cloudformation:DescribeStackEvents",
-    "cloudformation:DescribeStackResources",
-    "cloudformation:DescribeStackResource",
-    "cloudformation:ValidateTemplate",
-    "cloudformation:CreateChangeSet",
-    "cloudformation:DescribeChangeSet",
-    "cloudformation:ExecuteChangeSet",
-    "cloudformation:DeleteChangeSet",
-    "cloudformation:ListChangeSets",
-    "cloudformation:GetTemplate",
-    "cloudformation:GetTemplateSummary",
-    "cloudformation:DescribeStackResourceDrifts"
-   ],
-   "Resource": [
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-deployment-execution-role-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
-   ]
-  },
-  {
-   "Sid": "ReadCloudFormationDeploymentState",
-   "Effect": "Allow",
-   "Action": [
-    "cloudformation:DescribeAccountLimits",
-    "cloudformation:ListStacks",
-    "cloudformation:ListExports",
-    "cloudformation:ListImports"
-   ],
-   "Resource": [
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-deployment-execution-role-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
-    "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
-   ]
-  },
-  {
-   "Sid": "ReadArtifactBucketMetadata",
-   "Effect": "Allow",
-   "Action": [
-    "s3:GetBucketLocation",
-    "s3:ListBucket"
-   ],
-   "Resource": [
-    "arn:aws:s3:::ms-837780418987-dev-art-*"
-   ]
-  },
-  {
-   "Sid": "ManageMediSlotDeploymentArtifacts",
-   "Effect": "Allow",
-   "Action": [
-    "s3:GetObject",
-    "s3:PutObject",
-    "s3:AbortMultipartUpload"
-   ],
-   "Resource": [
-    "arn:aws:s3:::ms-837780418987-dev-art-*/medislot/*"
-   ]
-  },
-  {
-   "Sid": "ManageMediSlotParameters",
-   "Effect": "Allow",
-   "Action": [
-    "ssm:PutParameter",
-    "ssm:GetParameter",
-    "ssm:GetParameters",
-    "ssm:AddTagsToResource"
-   ],
-   "Resource": [
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/password",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/app-password",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/auth/jwt-secret",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/host",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/port",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/name",
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/refund/policy"
-   ]
-  },
-  {
-   "Sid": "ReadUbuntuDashboardAmiParameter",
-   "Effect": "Allow",
-   "Action": [
-    "ssm:GetParameter",
-    "ssm:GetParameters"
-   ],
-   "Resource": [
-    "arn:aws:ssm:ap-south-1:837780418987:parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
-   ]
-  },
-  {
-   "Sid": "ManageMediSlotPatientNotificationTopic",
-   "Effect": "Allow",
-   "Action": [
-    "sns:CreateTopic",
-    "sns:DeleteTopic",
-    "sns:GetTopicAttributes",
-    "sns:SetTopicAttributes",
-    "sns:TagResource",
-    "sns:UntagResource"
-   ],
-   "Resource": [
-    "arn:aws:sns:ap-south-1:837780418987:medislot-dev-patient-notifications"
-   ]
-  }
- ]
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageMediSlotStacks",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:DescribeStackResource",
+        "cloudformation:ValidateTemplate",
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "cloudformation:ListChangeSets",
+        "cloudformation:GetTemplate",
+        "cloudformation:GetTemplateSummary",
+        "cloudformation:DescribeStackResourceDrifts"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-deployment-execution-role-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
+      ]
+    },
+    {
+      "Sid": "AllowSAMTransformChangeSet",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:ap-south-1:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "ReadCloudFormationDeploymentState",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DescribeAccountLimits",
+        "cloudformation:ListStacks",
+        "cloudformation:ListExports",
+        "cloudformation:ListImports"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-network-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-data-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-iam-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-deployment-execution-role-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-auth-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-application-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-api-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-workflows-dev/*",
+        "arn:aws:cloudformation:ap-south-1:837780418987:stack/medislot-doctor-dashboard-dev/*"
+      ]
+    },
+    {
+      "Sid": "ReadArtifactBucketMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ms-837780418987-dev-art-*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotDeploymentArtifacts",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ms-837780418987-dev-art-*/medislot/*"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotParameters",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:GetParameter",
+        "ssm:GetParameters",
+        "ssm:AddTagsToResource"
+      ],
+      "Resource": [
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/password",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/app-password",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/auth/jwt-secret",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/host",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/port",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/db/name",
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/medislot/dev/refund/policy"
+      ]
+    },
+    {
+      "Sid": "ReadUbuntuDashboardAmiParameter",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetParameter",
+        "ssm:GetParameters"
+      ],
+      "Resource": [
+        "arn:aws:ssm:ap-south-1:837780418987:parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+      ]
+    },
+    {
+      "Sid": "ManageMediSlotPatientNotificationTopic",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:TagResource",
+        "sns:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:sns:ap-south-1:837780418987:medislot-dev-patient-notifications"
+      ]
+    }
+  ]
 }
