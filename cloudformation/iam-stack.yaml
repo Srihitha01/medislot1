@@ -203,7 +203,7 @@ Resources:
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: !Sub medislot-${Environment}-github-deploy-core
-      Description: MediSlot GitHub deployment - CloudFormation, S3, KMS and SSM
+      Description: MediSlot GitHub deployment - CloudFormation, S3 and SSM
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -230,6 +230,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-network-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-data-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-iam-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-deployment-execution-role-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-auth-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-application-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-api-${Environment}/*
@@ -247,6 +248,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-network-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-data-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-iam-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-deployment-execution-role-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-auth-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-application-${Environment}/*
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/medislot-api-${Environment}/*
@@ -271,26 +273,6 @@ Resources:
               - s3:AbortMultipartUpload
             Resource:
               - !Sub arn:${AWS::Partition}:s3:::ms-${AWS::AccountId}-${Environment}-art-*/medislot/*
-
-          - Sid: UseMediSlotDataKeyForLambdaEnvironmentEncryption
-            Effect: Allow
-            Action:
-              - kms:DescribeKey
-              - kms:Encrypt
-              - kms:Decrypt
-              - kms:GenerateDataKey*
-            Resource:
-              - Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-
-          - Sid: CreateLambdaServiceGrantForMediSlotDataKey
-            Effect: Allow
-            Action:
-              - kms:CreateGrant
-            Resource:
-              - Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-            Condition:
-              Bool:
-                kms:GrantIsForAWSResource: true
 
           - Sid: ManageMediSlotParameters
             Effect: Allow
@@ -365,6 +347,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-workflow-lambda-role
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-reschedule-sfn-role
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-scheduler-invoke-role
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-cloudformation-execution-role
 
           - Sid: PassMediSlotLambdaRolesToCloudFormation
             Effect: Allow
@@ -382,6 +365,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-workflow-lambda-role
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-reschedule-sfn-role
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-scheduler-invoke-role
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-cloudformation-execution-role
             Condition:
               StringEquals:
                 iam:PassedToService: cloudformation.amazonaws.com
@@ -453,6 +437,32 @@ Resources:
             Condition:
               StringEquals:
                 iam:PassedToService: ec2.amazonaws.com
+
+          - Sid: ManageMediSlotManagedPoliciesForIamStack
+            Effect: Allow
+            Action:
+              - iam:CreatePolicy
+              - iam:DeletePolicy
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+              - iam:CreatePolicyVersion
+              - iam:DeletePolicyVersion
+              - iam:SetDefaultPolicyVersion
+              - iam:ListPolicyVersions
+              - iam:ListEntitiesForPolicy
+              - iam:TagPolicy
+              - iam:UntagPolicy
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/medislot-${Environment}-github-deploy-*
+
+          - Sid: AttachMediSlotDeploymentPoliciesToGitHubRole
+            Effect: Allow
+            Action:
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/medislot-${Environment}-github-actions-deploy-role
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/medislot-${Environment}-github-deploy-*
 
   GitHubDeployEc2Policy:
     Type: AWS::IAM::ManagedPolicy
@@ -577,13 +587,6 @@ Resources:
                   StringEquals:
                     kms:ViaService: !Sub ssm.${AWS::Region}.${AWS::URLSuffix}
 
-        - PolicyName: SendAuthenticationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-auth-dlq
 
         - PolicyName: SubscribePatientEmailNotifications
           PolicyDocument:
@@ -594,14 +597,6 @@ Resources:
                   - sns:Subscribe
                 Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-patient-notifications
 
-        # The schema initializer uses the registration role in the current stack.
-        - PolicyName: SendSchemaInitializationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-schema-init-dlq
 
   # ---------------------------------------------------------
   # Login Lambda role
@@ -646,28 +641,7 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-auth-tokens
 
-        - PolicyName: SendAuthenticationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-auth-dlq
 
-        - PolicyName: UseMediSlotDynamoDBCustomerManagedKey
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                  - kms:ReEncryptFrom
-                  - kms:ReEncryptTo
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
   # ---------------------------------------------------------
   # Refresh Lambda role
@@ -711,28 +685,7 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-auth-tokens
 
-        - PolicyName: SendAuthenticationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-auth-dlq
 
-        - PolicyName: UseMediSlotDynamoDBCustomerManagedKey
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                  - kms:ReEncryptFrom
-                  - kms:ReEncryptTo
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
   # ---------------------------------------------------------
   # Logout Lambda role
@@ -774,28 +727,7 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-auth-tokens
 
-        - PolicyName: SendAuthenticationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-auth-dlq
 
-        - PolicyName: UseMediSlotDynamoDBCustomerManagedKey
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                  - kms:ReEncryptFrom
-                  - kms:ReEncryptTo
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
   # ---------------------------------------------------------
   # Lambda authorizer role
@@ -835,28 +767,7 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-auth-tokens
 
-        - PolicyName: SendAuthenticationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-auth-dlq
 
-        - PolicyName: UseMediSlotDynamoDBCustomerManagedKey
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                  - kms:ReEncryptFrom
-                  - kms:ReEncryptTo
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
   # ---------------------------------------------------------
   # Application Lambda role
@@ -941,28 +852,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-auth-tokens
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-dispatch-log
 
-        - PolicyName: UseMediSlotDynamoDBCustomerManagedKey
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                  - kms:ReEncryptFrom
-                  - kms:ReEncryptTo
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
 
-        - PolicyName: SendApplicationFailuresToDLQ
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-application-dlq
 
         - PolicyName: PublishAndSubscribePatientNotifications
           PolicyDocument:

@@ -30,67 +30,6 @@ Parameters:
     Description: Version number of the password in SSM SecureString
 
 Resources:
-  # Customer-managed KMS key for DynamoDB table encryption. One key is shared across this environment.
-  MediSlotDataKmsKey:
-    Type: AWS::KMS::Key
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      Description: !Sub MediSlot ${Environment} DynamoDB encryption key
-      EnableKeyRotation: true
-      PendingWindowInDays: 7
-      KeyPolicy:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: EnableAccountIAMPermissions
-            Effect: Allow
-            Principal:
-              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
-            Action: kms:*
-            Resource: "*"
-          - Sid: AllowDynamoDBToUseKeyForTableEncryption
-            Effect: Allow
-            Principal:
-              Service: dynamodb.amazonaws.com
-            Action:
-              - kms:Encrypt
-              - kms:Decrypt
-              - kms:ReEncryptFrom
-              - kms:ReEncryptTo
-              - kms:GenerateDataKey*
-              - kms:DescribeKey
-              - kms:CreateGrant
-            Resource: "*"
-            Condition:
-              Bool:
-                kms:GrantIsForAWSResource: true
-          - Sid: AllowCloudWatchLogsToUseKeyForLogGroups
-            Effect: Allow
-            Principal:
-              Service: !Sub logs.${AWS::Region}.${AWS::URLSuffix}
-            Action:
-              - kms:Encrypt*
-              - kms:Decrypt*
-              - kms:ReEncryptFrom
-              - kms:ReEncryptTo
-              - kms:GenerateDataKey*
-              - kms:Describe*
-            Resource: "*"
-            Condition:
-              ArnLike:
-                kms:EncryptionContext:aws:logs:arn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
-  MediSlotDataKmsAlias:
-    Type: AWS::KMS::Alias
-    Properties:
-      AliasName: !Sub alias/medislot-${Environment}-data
-      TargetKeyId: !Ref MediSlotDataKmsKey
-
   RDSMonitoringRole:
     Type: AWS::IAM::Role
     Properties:
@@ -202,10 +141,6 @@ Resources:
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -229,10 +164,6 @@ Resources:
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -269,10 +200,6 @@ Resources:
             ProjectionType: ALL
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -293,10 +220,6 @@ Resources:
           KeyType: HASH
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -354,10 +277,6 @@ Resources:
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -381,10 +300,6 @@ Resources:
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -409,10 +324,6 @@ Resources:
         Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-        SSEType: KMS
-        KMSMasterKeyId: !GetAtt MediSlotDataKmsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
@@ -529,12 +440,6 @@ Resources:
         Environment: !Ref Environment
 
 Outputs:
-  MediSlotDataKmsKeyArn:
-    Description: Customer-managed KMS key used to encrypt MediSlot DynamoDB tables
-    Value: !GetAtt MediSlotDataKmsKey.Arn
-    Export:
-      Name: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-
   DBEndpoint:
     Description: Private RDS MySQL endpoint
     Value: !GetAtt MediSlotDB.Endpoint.Address

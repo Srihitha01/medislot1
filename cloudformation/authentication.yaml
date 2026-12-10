@@ -54,32 +54,6 @@ Globals:
 
 Resources:
 
-  AuthDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub medislot-${Environment}-auth-dlq
-      MessageRetentionPeriod: 1209600
-      KmsMasterKeyId: alias/aws/sqs
-      KmsDataKeyReusePeriodSeconds: 300
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
-  SchemaInitializerDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub medislot-${Environment}-schema-init-dlq
-      MessageRetentionPeriod: 1209600
-      KmsMasterKeyId: alias/aws/sqs
-      KmsDataKeyReusePeriodSeconds: 300
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
   RegisterFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development to preserve the account unreserved concurrency quota.
     Properties:
@@ -91,11 +65,6 @@ Resources:
       Handler: register/register.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-RegisterLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -114,11 +83,6 @@ Resources:
       Handler: login/login.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-LoginLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -137,11 +101,6 @@ Resources:
       Handler: refresh/refresh.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-RefreshLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -160,11 +119,6 @@ Resources:
       Handler: logout/logout.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-LogoutLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -183,11 +137,6 @@ Resources:
       Handler: authorizer/authorizer.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-AuthorizerLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -213,17 +162,11 @@ Resources:
           DB_MASTER_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
           DB_APP_USERNAME: !Ref DBUsername
           DB_APP_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/app-password
-      # The centralized IAM stack must grant sqs:SendMessage on
-      # medislot-${Environment}-schema-init-dlq to RegisterLambdaRole.
+
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-RegisterLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
       Timeout: 60
       MemorySize: 256
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt SchemaInitializerDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
@@ -242,30 +185,12 @@ Resources:
       Handler: reference/reference.lambda_handler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-RegisterLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt AuthDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
         SubnetIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetA
           - Fn::ImportValue: !Sub medislot-${Environment}-PrivateSubnetB
-
-  SlotMaterializerDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-      QueueName: !Sub medislot-${Environment}-slot-materializer-dlq
-      MessageRetentionPeriod: 1209600
-      KmsMasterKeyId: alias/aws/sqs
-      KmsDataKeyReusePeriodSeconds: 300
 
   SlotMaterializerRole:
     Type: AWS::IAM::Role
@@ -311,17 +236,6 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-slots
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-slots/index/*
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:Encrypt
-                  - kms:GenerateDataKey
-                  - kms:DescribeKey
-                Resource:
-                  Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-              - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !GetAtt SlotMaterializerDeadLetterQueue.Arn
 
   SlotMaterializerFunction:
     Type: AWS::Serverless::Function #checkov:skip=CKV_AWS_115:Reserved concurrency is disabled for development because the account unreserved concurrency quota is constrained.
@@ -337,11 +251,6 @@ Resources:
       MemorySize: 512
       Timeout: 120
       Role: !GetAtt SlotMaterializerRole.Arn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt SlotMaterializerDeadLetterQueue.Arn
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment

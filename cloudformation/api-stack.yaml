@@ -65,7 +65,6 @@ Resources:
     Properties:
       TopicName: !Sub medislot-${Environment}-patient-notifications
       DisplayName: !Sub MediSlot ${Environment} patient notifications
-      KmsMasterKeyId: alias/aws/sns
       Tags:
         - Key: Project
           Value: MediSlot
@@ -82,21 +81,6 @@ Resources:
           Value: !Ref Environment
       LogGroupName: !Sub /aws/apigateway/medislot-${Environment}-application-api
       RetentionInDays: 365
-      KmsKeyId:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
-
-  ApplicationDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub medislot-${Environment}-application-dlq
-      MessageRetentionPeriod: 1209600
-      KmsMasterKeyId: alias/aws/sqs
-      KmsDataKeyReusePeriodSeconds: 300
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
 
   MediSlotApplicationApi:
     Type: AWS::Serverless::Api #checkov:skip=CKV_AWS_120:Patient-specific dynamic responses must not be shared or cached.
@@ -431,15 +415,10 @@ Resources:
       Handler: !Ref AppRouterHandler
       Role:
         Fn::ImportValue: !Sub medislot-${Environment}-ApplicationLambdaRoleArn
-      KmsKeyArn:
-        Fn::ImportValue: !Sub medislot-${Environment}-MediSlotDataKmsKeyArn
       ReservedConcurrentExecutions: !If
         - UseReservedConcurrency
         - 1
         - !Ref AWS::NoValue
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt ApplicationDeadLetterQueue.Arn
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: !Sub medislot-${Environment}-LambdaSecurityGroup
