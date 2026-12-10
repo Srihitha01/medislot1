@@ -221,7 +221,8 @@
         "lambda:CreateEventSourceMapping",
         "lambda:DeleteEventSourceMapping",
         "lambda:UpdateEventSourceMapping",
-        "lambda:GetEventSourceMapping"
+        "lambda:GetEventSourceMapping",
+        "lambda:ListEventSourceMappings"
       ],
       "Resource": "*"
     },
@@ -241,7 +242,6 @@
       "Sid": "RdsProvisioningScoped",
       "Effect": "Allow",
       "Action": [
-        "rds:CreateDBInstance",
         "rds:DeleteDBInstance",
         "rds:ModifyDBInstance"
       ],
@@ -261,9 +261,16 @@
         "rds:ListTagsForResource",
         "rds:DescribeDBEngineVersions",
         "rds:DescribeDBParameterGroups",
-        "rds:DescribeOptionGroups"
+        "rds:DescribeOptionGroups",
+        "rds:CreateDBInstance",
+        "rds:DescribeOrderableDBInstanceOptions"
       ],
-      "Resource": "*"
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1"
+        }
+      }
     },
     {
       "Sid": "DynamoDbProvisioning",
