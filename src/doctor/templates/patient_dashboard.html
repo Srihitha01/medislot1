@@ -371,18 +371,29 @@ async function doctorName(id){
  let name='';try{name=((await api('/doctors/'+id)).doctor||{}).name||''}catch{}
  doctorNameCache.set(id,name);return name;
 }
+let waitlistLoadVersion=0;
 async function loadWaitlists(){
+ const version=++waitlistLoadVersion;
+ const ticks=[];
+ const cards=document.createDocumentFragment();
  const out=document.querySelector('#waitlistResults');if(!out)return;
  if(offerTimer){clearInterval(offerTimer);offerTimer=null}offerTicks=[];
  out.replaceChildren(node('p','Loading your waitlists…','empty'));
  try{
-  const d=await api('/waitlist');out.replaceChildren();
+  const d=await api('/waitlist');if(version!==waitlistLoadVersion)return;
+  const unique=new Map();
+  for(const w of (d.items||[])){
+   const key=String(w.slotId);const old=unique.get(key);
+   if(!old||(w.status==='OFFERED'&&old.status!=='OFFERED'))unique.set(key,w);
+  }
+  out.replaceChildren();
   document.querySelector('#waitlistSummary').textContent=`${d.activeWaitlistCount??d.count} of ${d.limit||5} active waitlists used.`;
   if(!d.items||!d.items.length){out.append(node('div','You are not on any waitlist. Open a doctor with a fully booked slot to join one.','empty-state'));return}
-  for(const w of d.items){
+  for(const w of unique.values()){
    const row=node('article','','appointment-row'),top=node('div','','appointment-row-top'),left=node('div');
    let title='Slot '+w.slotId,sub='';
    try{const s=(await api('/slots/'+encodeURIComponent(w.slotId))).item;title=slotLabel(s.startUtc,s.endUtc);sub=await doctorName(s.doctorId)}catch{}
+   if(version!==waitlistLoadVersion)return;
    const offered=w.status==='OFFERED'&&w.offerId;
    left.append(node('h4',title));if(sub)left.append(node('p','Dr '+sub.replace(/^Dr\.?\s*/i,'')));
    left.append(node('p',offered?'A seat is being held for you.':`Waiting since ${fmtIst(w.joinedAt,{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}`));
@@ -392,14 +403,16 @@ async function loadWaitlists(){
    if(offered){
     const line=node('div','','refund-line'),accept=node('button','Accept offer','primary-btn');accept.type='button';
     const exp=Number(w.offerExpiresAt||0)*1000;
-    offerTicks.push(()=>{const s=Math.max(0,Math.floor((exp-Date.now())/1000));line.textContent=s>0?`Accept within ${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s, or the seat goes to the next patient.`:'This offer has expired.';if(s===0)accept.disabled=true});
+    ticks.push(()=>{const s=Math.max(0,Math.floor((exp-Date.now())/1000));line.textContent=s>0?`Accept within ${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s, or the seat goes to the next patient.`:'This offer has expired.';if(s===0)accept.disabled=true});
     accept.onclick=async()=>{accept.disabled=true;try{await api('/waitlist-offers/'+encodeURIComponent(w.offerId)+'/accept',{method:'POST',body:'{}'});notice('Offer accepted. Your appointment is confirmed.');await loadWaitlists();await loadNotifications()}catch(e){notice(e.message,true);accept.disabled=false}};
     row.append(line,accept,leave);
    }else row.append(leave);
-   out.append(row);
+   cards.append(row);
   }
+  if(version!==waitlistLoadVersion)return;
+  out.replaceChildren(cards);offerTicks=ticks;
   if(offerTicks.length){offerTicks.forEach(f=>f());offerTimer=setInterval(()=>offerTicks.forEach(f=>f()),1000)}
- }catch(e){out.replaceChildren(node('p','Could not load waitlists: '+e.message,'empty'))}
+ }catch(e){if(version!==waitlistLoadVersion)return;out.replaceChildren(node('p','Could not load waitlists: '+e.message,'empty'))}
 }
 function makeRescheduleKey(){
   // Random idempotency token; this is not a UUID or a database identifier.

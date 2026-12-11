@@ -596,6 +596,7 @@ def _join_waitlist(event, user_id, role):
 
     slot_id = slot_id.strip()
 
+    conn = None
     try:
         slot_response = _table("SLOTS_TABLE").get_item(
             Key={"slotId": slot_id},
@@ -609,6 +610,18 @@ def _join_waitlist(event, user_id, role):
                 404,
                 {"message": "Open slot not found"},
             )
+
+        # Serialize against ordinary bookings for this patient using the same row lock.
+        conn = _db_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM users WHERE user_id=%s AND role='patient' FOR UPDATE", (int(user_id),))
+            if not cur.fetchone():
+                return _response(404, {"message": "Patient account was not found"})
+            cur.execute("""SELECT appointment_id FROM appointments
+                           WHERE patient_user_id=%s AND slot_id=%s
+                             AND status IN ('booked','confirmed') LIMIT 1""", (int(user_id), slot_id))
+            if cur.fetchone():
+                return _response(409, {"message": "You already have an appointment for this slot."})
 
         joined_at = (
             datetime.now(timezone.utc)
@@ -628,17 +641,21 @@ def _join_waitlist(event, user_id, role):
         }
 
         # A patient may hold only one active entry per slot.
-        existing = _table("WAITLIST_TABLE").query(
-            IndexName="gsi-patient",
-            KeyConditionExpression=(
-                Key("patientId").eq(str(user_id)) & Key("slotId").eq(slot_id)
-            ),
-        )
-        if any(
-            row.get("status") in ("WAITING", "OFFERED")
-            for row in existing.get("Items", [])
-        ):
-            return _response(409, {"message": "Waitlist entry already exists"})
+        # The patient row lock above serializes joins. Read the base table
+        # consistently rather than relying on a potentially stale GSI.
+        waitlist_table = _table("WAITLIST_TABLE")
+        query_args = {"KeyConditionExpression": Key("slotId").eq(slot_id),
+                      "ConsistentRead": True}
+        while True:
+            existing = waitlist_table.query(**query_args)
+            if any(row.get("type") == "WAITLIST"
+                   and str(row.get("patientId")) == str(user_id)
+                   and row.get("status") in ("WAITING", "OFFERED")
+                   for row in existing.get("Items", [])):
+                return _response(409, {"message": "Waitlist entry already exists"})
+            if not existing.get("LastEvaluatedKey"):
+                break
+            query_args["ExclusiveStartKey"] = existing["LastEvaluatedKey"]
 
         _ensure_waitlist_counter(user_id)
 
@@ -674,6 +691,7 @@ def _join_waitlist(event, user_id, role):
             ]
         )
 
+        conn.commit()
         _business_metric("WaitlistJoined")
         _publish_medislot_event("WaitlistJoined", {"slotId": slot_id, "patientId": int(user_id), "eventId": waitlist_key})
         return _response(
@@ -699,13 +717,16 @@ def _join_waitlist(event, user_id, role):
             {"message": "Unable to join waitlist"},
         )
 
-    except (BotoCoreError, RuntimeError):
+    except (BotoCoreError, RuntimeError, pymysql.MySQLError):
         logger.exception("Waitlist join failed")
 
         return _response(
             500,
             {"message": "Unable to join waitlist"},
         )
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _my_waitlist(user_id):
@@ -751,81 +772,73 @@ def _my_waitlist(user_id):
 
 
 def _leave_waitlist(slot_id, user_id):
-    table = _table("WAITLIST_TABLE")
-
+    """Leave a waiting entry or decline an offer without releasing another hold."""
+    pid = str(user_id)
     try:
-        result = table.query(
-            IndexName="gsi-patient",
-            KeyConditionExpression=(
-                Key("patientId").eq(str(user_id))
-                & Key("slotId").eq(slot_id)
-            ),
-        )
-
-        removed = 0
-
-        for item in result.get("Items", []):
-            if (
-                item.get("type") == "WAITLIST"
-                and item.get("status") == "WAITING"
-            ):
-                _ensure_waitlist_counter(user_id)
-                try:
-                    _dynamodb_client().transact_write_items(
-                        TransactItems=[
-                            {
-                                "Delete": {
-                                    "TableName": os.environ["WAITLIST_TABLE"],
-                                    "Key": _av_map({
-                                        "slotId": item["slotId"],
-                                        "waitlistKey": item["waitlistKey"],
-                                    }),
-                                    "ConditionExpression": "#s = :waiting",
-                                    "ExpressionAttributeNames": {"#s": "status"},
-                                    "ExpressionAttributeValues": _av_map({":waiting": "WAITING"}),
-                                }
-                            },
-                            {
-                                "Update": {
-                                    "TableName": os.environ["WAITLIST_COUNTERS_TABLE"],
-                                    "Key": _av_map({"patientId": str(user_id)}),
-                                    "UpdateExpression": "SET waitlistCount = waitlistCount - :one",
-                                    "ConditionExpression": "waitlistCount >= :one",
-                                    "ExpressionAttributeValues": _av_map({":one": 1}),
-                                }
-                            },
-                        ]
-                    )
-                except ClientError as exc:
-                    if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
-                        continue  # entry changed state concurrently
-                    raise
-
-                removed += 1
-                _business_metric("WaitlistLeft")
-                _publish_medislot_event("WaitlistLeft", {"slotId": slot_id, "patientId": int(user_id), "eventId": item["waitlistKey"]})
-
-        if not removed:
-            return _response(
-                404,
-                {"message": "Active waitlist entry not found"},
-            )
-
-        return _response(
-            200,
-            {
-                "message": "Removed from waitlist",
-                "removed": removed,
-            },
-        )
-
-    except (BotoCoreError, ClientError):
+        table = _table("WAITLIST_TABLE")
+        for attempt in range(3):
+            args = {"KeyConditionExpression": Key("slotId").eq(slot_id),
+                    "ConsistentRead": True}
+            while True:
+                page = table.query(**args)
+                item = next((row for row in page.get("Items", [])
+                             if row.get("type") == "WAITLIST"
+                             and str(row.get("patientId")) == pid
+                             and row.get("status") in ("WAITING", "OFFERED")), None)
+                if item or not page.get("LastEvaluatedKey"):
+                    break
+                args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            if not item:
+                return _response(404 if attempt == 0 else 409,
+                                 {"message": "Active waitlist entry not found" if attempt == 0
+                                  else "Waitlist changed; refresh and try again"})
+            _ensure_waitlist_counter(pid)
+            status = item["status"]
+            values = {":previous": status, ":pid": pid}
+            condition = "#s=:previous AND patientId=:pid"
+            oid = item.get("offerId")
+            if status == "OFFERED":
+                if not oid:
+                    return _response(409, {"message": "Offer changed; refresh and try again"})
+                condition += " AND offerId=:oid"
+                values[":oid"] = oid
+            actions = [{"Delete": {"TableName": os.environ["WAITLIST_TABLE"],
+                "Key": _av_map({"slotId": slot_id, "waitlistKey": item["waitlistKey"]}),
+                "ConditionExpression": condition,
+                "ExpressionAttributeNames": {"#s": "status"},
+                "ExpressionAttributeValues": _av_map(values)}},
+                _offer_update("WAITLIST_COUNTERS_TABLE", {"patientId": pid},
+                    "SET waitlistCount=waitlistCount-:one", "waitlistCount>=:one", {":one": 1})]
+            if status == "OFFERED":
+                actions.append(_offer_update("HOLD_OFFERS_TABLE", {"offerId": oid},
+                    "SET #s=:cancelled, ttlAt=:ttl REMOVE activeBucket",
+                    "#s=:active AND patientId=:pid AND slotId=:sid AND waitlistKey=:wk",
+                    {":cancelled": "CANCELLED", ":ttl": int(time.time())+604800,
+                     ":active": "ACTIVE", ":pid": pid, ":sid": slot_id,
+                     ":wk": item["waitlistKey"]}, {"#s": "status"}))
+                slot = _table("SLOTS_TABLE").get_item(Key={"slotId": slot_id}, ConsistentRead=True).get("Item") or {}
+                if slot.get("heldOfferId") == oid:
+                    actions.append(_offer_update("SLOTS_TABLE", {"slotId": slot_id},
+                        "SET #v=if_not_exists(#v,:zero)+:one REMOVE heldOfferId, heldBucket, holdExpiresAt",
+                        "heldOfferId=:oid", {":oid": oid, ":zero": 0, ":one": 1}, {"#v": "version"}))
+            try:
+                _dynamodb_client().transact_write_items(TransactItems=actions)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                    continue
+                raise
+            _business_metric("WaitlistLeft")
+            detail = {"slotId": slot_id, "patientId": int(user_id), "eventId": item["waitlistKey"]}
+            if status == "OFFERED":
+                _publish_medislot_event("SlotSeatFreed", {**detail, "offerId": oid, "reason": "WAITLIST_LEFT"})
+            _publish_medislot_event("WaitlistLeft", detail)
+            return _response(200, {"message": "Removed from waitlist", "removed": 1})
+        return _response(409, {"message": "Waitlist changed; refresh and try again"})
+    except (BotoCoreError, ClientError, RuntimeError):
         logger.exception("Waitlist removal failed")
+        return _response(500, {"message": "Unable to leave waitlist"})
 
-        return _response(
-            500,
-            {"message": "Unable to leave waitlist"},
-        )
+
     # ---------------------------------------------------------
 # REFERENCE DATA AND USER ACCOUNT
 # ---------------------------------------------------------
@@ -3923,7 +3936,19 @@ def _patient_appointments(user_id, event):
     if requested_status:
         sql += " AND a.status = %s"
         values.append(requested_status)
-    sql += " ORDER BY a.slot_start_utc DESC, a.appointment_id DESC LIMIT 200"
+    doctor_filter = params.get("doctorId")
+    if doctor_filter is not None:
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", str(doctor_filter)):
+            return _response(400, {"message": "Invalid doctorId"})
+        sql += " AND a.doctor_user_id = %s"
+        values.append(int(doctor_filter))
+    upcoming_active = str(params.get("upcomingActive", "")).lower() == "true"
+    if upcoming_active:
+        sql += " AND a.status IN ('booked','confirmed') AND a.slot_start_utc > %s"
+        values.append(datetime.now(timezone.utc).replace(tzinfo=None))
+    sql += " ORDER BY a.slot_start_utc DESC, a.appointment_id DESC"
+    if not upcoming_active:
+        sql += " LIMIT 200"
 
     conn = _db_connection()
     try:
