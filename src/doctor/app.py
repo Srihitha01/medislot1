@@ -596,6 +596,7 @@ def _join_waitlist(event, user_id, role):
 
     slot_id = slot_id.strip()
 
+    conn = None
     try:
         slot_response = _table("SLOTS_TABLE").get_item(
             Key={"slotId": slot_id},
@@ -609,6 +610,18 @@ def _join_waitlist(event, user_id, role):
                 404,
                 {"message": "Open slot not found"},
             )
+
+        # Serialize against ordinary bookings for this patient using the same row lock.
+        conn = _db_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM users WHERE user_id=%s AND role='patient' FOR UPDATE", (int(user_id),))
+            if not cur.fetchone():
+                return _response(404, {"message": "Patient account was not found"})
+            cur.execute("""SELECT appointment_id FROM appointments
+                           WHERE patient_user_id=%s AND slot_id=%s
+                             AND status IN ('booked','confirmed') LIMIT 1""", (int(user_id), slot_id))
+            if cur.fetchone():
+                return _response(409, {"message": "You already have an appointment for this slot."})
 
         joined_at = (
             datetime.now(timezone.utc)
@@ -674,6 +687,7 @@ def _join_waitlist(event, user_id, role):
             ]
         )
 
+        conn.commit()
         _business_metric("WaitlistJoined")
         _publish_medislot_event("WaitlistJoined", {"slotId": slot_id, "patientId": int(user_id), "eventId": waitlist_key})
         return _response(
@@ -699,13 +713,16 @@ def _join_waitlist(event, user_id, role):
             {"message": "Unable to join waitlist"},
         )
 
-    except (BotoCoreError, RuntimeError):
+    except (BotoCoreError, RuntimeError, pymysql.MySQLError):
         logger.exception("Waitlist join failed")
 
         return _response(
             500,
             {"message": "Unable to join waitlist"},
         )
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _my_waitlist(user_id):
@@ -3915,7 +3932,19 @@ def _patient_appointments(user_id, event):
     if requested_status:
         sql += " AND a.status = %s"
         values.append(requested_status)
-    sql += " ORDER BY a.slot_start_utc DESC, a.appointment_id DESC LIMIT 200"
+    doctor_filter = params.get("doctorId")
+    if doctor_filter is not None:
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", str(doctor_filter)):
+            return _response(400, {"message": "Invalid doctorId"})
+        sql += " AND a.doctor_user_id = %s"
+        values.append(int(doctor_filter))
+    upcoming_active = str(params.get("upcomingActive", "")).lower() == "true"
+    if upcoming_active:
+        sql += " AND a.status IN ('booked','confirmed') AND a.slot_start_utc > %s"
+        values.append(datetime.now(timezone.utc).replace(tzinfo=None))
+    sql += " ORDER BY a.slot_start_utc DESC, a.appointment_id DESC"
+    if not upcoming_active:
+        sql += " LIMIT 200"
 
     conn = _db_connection()
     try:

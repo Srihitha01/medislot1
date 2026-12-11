@@ -1366,7 +1366,7 @@ jobs:
 
   deploy_doctor_dashboard:
     name: Deploy Doctor Dashboard EC2
-    needs: [deploy_network, deploy_api]
+    needs: [deploy_network, deploy_api, deploy_workflows]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: development
