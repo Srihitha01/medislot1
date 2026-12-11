@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import MagicMock
 from datetime import datetime, timedelta, timezone
 
 import boto3
@@ -207,6 +208,11 @@ def test_waitlist_cap_is_five_and_existing_entries_are_counted(aws_tables, monke
     api_app._DDB = None
     api_app._DDB_CLIENT = None
     patient_id = "77"
+    # Mock only RDS; DynamoDB transactions still run against Moto.
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+    mock_cursor.fetchone.side_effect = [{"user_id": 77}, None] * 6
+    monkeypatch.setattr(api_app, "_db_connection", lambda: mock_conn)
     for index in range(1, 7):
         slot_id = f"1#1#2030-02-{index:02d}T05:00:00Z"
         ddb.Table("slots-test").put_item(Item={"slotId": slot_id, "status": "OPEN", "bookedCount": 0,
