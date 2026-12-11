@@ -946,6 +946,26 @@
       }
     },
     {
+    "Sid": "CreateRequiredServiceLinkedRoles",
+    "Effect": "Allow",
+    "Action": [
+        "iam:CreateServiceLinkedRole"
+    ],
+    "Resource": "*",
+    "Condition": {
+        "StringEquals": {
+            "iam:AWSServiceName": [
+                "rds.amazonaws.com",
+                "lambda.amazonaws.com",
+                "elasticloadbalancing.amazonaws.com",
+                "apigateway.amazonaws.com",
+                "ops.apigateway.amazonaws.com",
+                "spot.amazonaws.com"
+            ]
+        }
+    }
+},
+    {
       "Sid": "ManageDoctorDashboardInstanceRoleAndProfile",
       "Effect": "Allow",
       "Action": [
