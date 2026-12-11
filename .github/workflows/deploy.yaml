@@ -1525,7 +1525,9 @@ jobs:
               echo "::error::Existing dashboard stack has no ArtifactKey."
               exit 1
             fi
-            BOOTSTRAP_KEY="$PREVIOUS_KEY"
+            if aws cloudformation describe-stack-resource --stack-name "$DASHBOARD_STACK" --logical-resource-id DoctorDashboardInstanceV3 --region "$AWS_REGION" >/dev/null 2>&1; then
+              BOOTSTRAP_KEY="$PREVIOUS_KEY"
+            fi
           fi
 
           TEMPLATE_URL="https://${ARTIFACT_BUCKET}.s3.${AWS_REGION}.amazonaws.com/${TEMPLATE_KEY}"
@@ -1649,6 +1651,22 @@ jobs:
             --region "$AWS_REGION" --content-type text/plain --only-show-errors
           echo "Published $APP_KEY; EC2 checks S3 about every 60 seconds."
           echo "No SSH keys or SSM Agent are required for application updates."
+
+      - name: Verify dashboard release is healthy through Nginx
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL=$(aws cloudformation describe-stacks --stack-name "$DASHBOARD_STACK" --region "$AWS_REGION" --query "Stacks[0].Outputs[?OutputKey=='HealthCheckUrl'].OutputValue | [0]" --output text)
+          EXPECTED="medislot/doctor-dashboard/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/doctor-dashboard-app.zip"
+          for i in $(seq 1 90); do
+            if curl -fsS --connect-timeout 5 --max-time 10 "$URL" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("status")=="healthy" and d.get("release")==sys.argv[1] else 1)' "$EXPECTED"; then
+              echo "Dashboard is serving the expected release."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Dashboard did not serve the expected healthy release. Check EC2 bootstrap and release logs."
+          exit 1
 
   # ============================================================
   # 11. SHOW STACK OUTPUTS

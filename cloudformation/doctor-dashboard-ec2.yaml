@@ -142,9 +142,9 @@ Resources:
     Type: AWS::EC2::EIPAssociation
     Properties:
       AllocationId: !GetAtt DoctorDashboardEip.AllocationId
-      InstanceId: !Ref DoctorDashboardInstanceV2
+      InstanceId: !Ref DoctorDashboardInstanceV3
  
-  DoctorDashboardInstanceV2:
+  DoctorDashboardInstanceV3:
     Type: AWS::EC2::Instance
     Metadata:
       checkov:
@@ -206,14 +206,19 @@ Resources:
             /tmp/aws/install --update
           fi
 
-          install -d -o ubuntu -g ubuntu /opt/medislot-dashboard
+          install -d -o ubuntu -g ubuntu /opt/medislot-dashboard/releases/bootstrap
+          ln -s /opt/medislot-dashboard/releases/bootstrap /opt/medislot-dashboard/current
           /usr/local/bin/aws s3 cp "s3://${ArtifactBucket}/${ArtifactKey}" /tmp/doctor-dashboard-app.zip
-          unzip -o /tmp/doctor-dashboard-app.zip -d /opt/medislot-dashboard
+          unzip -o /tmp/doctor-dashboard-app.zip -d /opt/medislot-dashboard/current
           chown -R ubuntu:ubuntu /opt/medislot-dashboard
 
-          sudo -u ubuntu python3 -m venv /opt/medislot-dashboard/venv
-          sudo -u ubuntu /opt/medislot-dashboard/venv/bin/pip install --upgrade pip
-          sudo -u ubuntu /opt/medislot-dashboard/venv/bin/pip install -r /opt/medislot-dashboard/requirements.txt
+          sudo -u ubuntu python3 -m venv /opt/medislot-dashboard/current/venv
+          sudo -u ubuntu /opt/medislot-dashboard/current/venv/bin/pip install --upgrade pip
+          sudo -u ubuntu /opt/medislot-dashboard/current/venv/bin/pip install -r /opt/medislot-dashboard/current/requirements.txt
+
+          printf '%s\n' "${ArtifactKey}" > /opt/medislot-dashboard/current/.release-key
+          install -d /var/lib/medislot-dashboard
+          printf '%s\n' "${ArtifactKey}" > /var/lib/medislot-dashboard/deployed-key
 
           # Stable secret shared by all gunicorn workers (no file-creation race).
           umask 077
@@ -229,12 +234,12 @@ Resources:
           [Service]
           User=ubuntu
           Group=ubuntu
-          WorkingDirectory=/opt/medislot-dashboard
+          WorkingDirectory=/opt/medislot-dashboard/current
           EnvironmentFile=/etc/medislot-dashboard.env
           Environment="MEDISLOT_API_BASE_URL=${ApiBaseUrl}"
           Environment="MEDISLOT_LOGIN_PATH=${LoginPath}"
           Environment="COOKIE_SECURE=false"
-          ExecStart=/opt/medislot-dashboard/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 --access-logfile - --error-logfile - app:app
+          ExecStart=/opt/medislot-dashboard/current/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 --access-logfile - --error-logfile - app:app
           Restart=always
           RestartSec=5
 
@@ -288,22 +293,39 @@ Resources:
           trap 'rm -rf "$WORK"' EXIT
           aws s3 cp "s3://$BUCKET/$KEY" "$WORK/release.zip" --region "$AWS_DEFAULT_REGION" --only-show-errors
           unzip -tq "$WORK/release.zip"
-          mkdir -p "$WORK/new" "$WORK/old"
-          unzip -oq "$WORK/release.zip" -d "$WORK/new"
-          test -s "$WORK/new/app.py"
-          test -s "$WORK/new/requirements.txt"
-          # Preserve venv and runtime files; restore application files on failure.
-          cp -a "$APP_DIR/." "$WORK/old/"
-          cp -a "$WORK/new/." "$APP_DIR/"
-          chown -R ubuntu:ubuntu "$APP_DIR"
-          if ! sudo -u ubuntu "$APP_DIR/venv/bin/pip" install --disable-pip-version-check -r "$APP_DIR/requirements.txt" || ! systemctl restart medislot-dashboard || ! curl -fsS --retry 12 --retry-delay 5 --retry-connrefused http://127.0.0.1:8000/health; then
-            cp -a "$WORK/old/." "$APP_DIR/"
-            chown -R ubuntu:ubuntu "$APP_DIR"
-            systemctl restart medislot-dashboard || true
+          RELEASE=$(mktemp -d "$APP_DIR/releases/release-XXXXXXXX")
+          unzip -oq "$WORK/release.zip" -d "$RELEASE"
+          test -s "$RELEASE/app.py"
+          test -s "$RELEASE/requirements.txt"
+          printf '%s\n' "$KEY" > "$RELEASE/.release-key"
+          chown -R ubuntu:ubuntu "$RELEASE"
+          sudo -u ubuntu python3 -m venv "$RELEASE/venv"
+          sudo -u ubuntu "$RELEASE/venv/bin/pip" install --disable-pip-version-check -r "$RELEASE/requirements.txt"
+          sudo -u ubuntu "$RELEASE/venv/bin/python" -m py_compile "$RELEASE/app.py"
+          OLD=$(readlink -f "$APP_DIR/current")
+          activate() {
+            ln -sfn "$1" "$APP_DIR/current-next"
+            mv -Tf "$APP_DIR/current-next" "$APP_DIR/current"
+          }
+          healthy() {
+            for i in $(seq 1 30); do
+              if curl -fsS --max-time 5 http://127.0.0.1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("status")=="healthy" and d.get("release")==sys.argv[1] else 1)' "$KEY"; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          activate "$RELEASE"
+          if ! systemctl restart medislot-dashboard || ! healthy; then
+            activate "$OLD"
+            systemctl restart medislot-dashboard
+            journalctl -u medislot-dashboard --no-pager -n 50
             exit 1
           fi
-          install -d /var/lib/medislot-dashboard
-          printf '%s\\n' "$KEY" > /var/lib/medislot-dashboard/deployed-key
+          printf '%s\n' "$KEY" > /var/lib/medislot-dashboard/deployed-key
+          # Keep the active and immediately previous releases only.
+          for dir in "$APP_DIR"/releases/*; do
+            [[ "$dir" == "$RELEASE" || "$dir" == "$OLD" ]] || rm -rf -- "$dir"
+          done
           PULLSCRIPT
           sed -i "s|__REGION__|${AWS::Region}|g; s|__BUCKET__|${ArtifactBucket}|g; s|__ENV__|${Environment}|g" /usr/local/sbin/medislot-dashboard-pull
           chmod 700 /usr/local/sbin/medislot-dashboard-pull
@@ -336,7 +358,7 @@ Resources:
           systemctl enable --now medislot-dashboard-pull.timer
 
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health; then echo; echo "Dashboard is up."; exit 0; fi
+            if curl -fsS http://127.0.0.1/health; then echo; echo "Dashboard is up."; exit 0; fi
             sleep 2
           done
           journalctl -u medislot-dashboard --no-pager -n 50
@@ -356,7 +378,7 @@ Outputs:
  
   InstanceId:
     Description: Doctor Dashboard EC2 instance ID.
-    Value: !Ref DoctorDashboardInstanceV2
+    Value: !Ref DoctorDashboardInstanceV3
  
   PublicIp:
     Description: Doctor Dashboard fixed Elastic IP address.
