@@ -587,6 +587,23 @@ Resources:
           NO_SHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
 
 
+  NotificationQueueDLQ:
+    Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: SQS-managed server-side encryption is enabled without a KMS key.
+    Properties:
+      QueueName: !Sub medislot-${Environment}-notification-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
   NotificationQueue:
     Type: AWS::SQS::Queue
     Metadata:
@@ -604,6 +621,26 @@ Resources:
       VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
       SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NotificationQueueDLQ.Arn
+        maxReceiveCount: 5
+
+  WaitlistQueueDLQ:
+    Type: AWS::SQS::Queue
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_27
+            comment: SQS-managed server-side encryption is enabled without a KMS key.
+    Properties:
+      QueueName: !Sub medislot-${Environment}-waitlist-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
 
   WaitlistQueue:
     Type: AWS::SQS::Queue
@@ -622,6 +659,9 @@ Resources:
       VisibilityTimeout: 360
       MessageRetentionPeriod: 345600
       SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt WaitlistQueueDLQ.Arn
+        maxReceiveCount: 5
 
   NotificationConsumerFunction:
     Type: AWS::Lambda::Function
@@ -629,7 +669,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "SQS event source retries until retention expires; no DLQ is an accepted development reliability limitation."
+            comment: "SQS event source uses the source queue redrive policy; Lambda asynchronous DLQ configuration does not apply to SQS polling."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -682,7 +722,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "SQS event source retries until retention expires; no DLQ is an accepted development reliability limitation."
+            comment: "SQS event source uses the source queue redrive policy; Lambda asynchronous DLQ configuration does not apply to SQS polling."
           - id: CKV_AWS_173
             comment: Environment variables hold only SSM parameter names and table names; the DB password is read from SSM SecureString at runtime, so no secret is stored in the environment.
           - id: CKV_AWS_115
@@ -1260,6 +1300,8 @@ Resources:
               "properties": {
                 "title": "Alarm status (all six categories)",
                 "alarms": [
+                  "${NotificationDLQAlarm.Arn}",
+                  "${WaitlistDLQAlarm.Arn}",
                   "${ApiErrorsAlarm.Arn}",
                   "${LambdaAppRouterAlarm.Arn}",
                 
@@ -1962,6 +2004,18 @@ Resources:
                     "ApproximateNumberOfMessagesVisible",
                     "QueueName",
                     "medislot-${Environment}-waitlist-queue"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-notification-dlq"
+                  ],
+                  [
+                    "AWS/SQS",
+                    "ApproximateNumberOfMessagesVisible",
+                    "QueueName",
+                    "medislot-${Environment}-waitlist-dlq"
                   ]
                 ]
               },
@@ -2393,6 +2447,52 @@ Resources:
         - Name: Operation
           Value: "TransactWriteItems"
 
+  NotificationDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub medislot-${Environment}-dlqnotification
+      AlarmDescription: Messages require investigation in the notification dead letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt NotificationQueueDLQ.QueueName
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WaitlistDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub medislot-${Environment}-dlqwaitlist
+      AlarmDescription: Messages require investigation in the waitlist dead letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt WaitlistQueueDLQ.QueueName
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
 Outputs:
   OperationsTopicArn:
     Value: !Ref OperationsTopic
@@ -2408,3 +2508,9 @@ Outputs:
     Value: !GetAtt NotificationQueue.Arn
   WaitlistQueueArn:
     Value: !GetAtt WaitlistQueue.Arn
+
+  NotificationQueueDLQArn:
+    Value: !GetAtt NotificationQueueDLQ.Arn
+
+  WaitlistQueueDLQArn:
+    Value: !GetAtt WaitlistQueueDLQ.Arn
