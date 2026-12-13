@@ -601,6 +601,43 @@ def _seed_demo_doctors(cursor):
     logger.info("Demo doctor availability seed applied successfully")
     return True
 
+def _seed_demo_hospitals(cursor):
+    """One-time dev/test extension; preserve existing appointments and schedules."""
+    key = "demo-hospitals-and-profiles-v2"
+    cursor.execute("SELECT seed_key FROM medislot_seed_runs WHERE seed_key=%s", (key,))
+    if cursor.fetchone():
+        return False
+    hospitals = [('MediSlot Sunrise Demo Hospital', 'Madhapur, Hyderabad'), ('MediSlot Greenfield Demo Hospital', 'Kukatpally, Hyderabad'), ('MediSlot Lakeside Demo Hospital', 'Gachibowli, Hyderabad'), ('MediSlot Harmony Demo Hospital', 'Secunderabad, Hyderabad')]
+    existing = [('ananya.reddy@medislot.demo', 'TSMC-D1001', '$2b$12$bLb7nZbR81u45h95kM2xo./7PNnLLCu8S5klO5nZRK/0BS1Ey7Fu6', 0), ('rahul.verma@medislot.demo', 'TSMC-D1002', '$2b$12$VaqwAtg/MonL1tsEoG8Vke2NPsKTDLwT32fkjIF4yUg78aN9.SHFe', 1), ('meera.iyer@medislot.demo', 'TSMC-D1003', '$2b$12$.iAr841c/LXmjWM4yw9xzuPiFsVMrvgLnVsFs//GXBht0fN7q7ANO', 2), ('kiran.patel@medislot.demo', 'TSMC-D1004', '$2b$12$b2ipzFl3d6ADziiEKpEwvOE8xP5w5aTaip3du/xHWKMhrByZPIbPe', 3), ('sana.khan@medislot.demo', 'TSMC-D1005', '$2b$12$N8GISL0y78y32eLXB6tC9.vQo7R4IM23JlrDmzPhQ8Zf/iXKu6cya', 0), ('arjun.nair@medislot.demo', 'TSMC-D1006', '$2b$12$YEpbQr1okuyacOZqFwz8Quna9KRYZ1Q0ILidW/NQHUmC1RylfBi6i', 1), ('lakshmi.rao@medislot.demo', 'TSMC-D1007', '$2b$12$JDOULHv0EqK2LnBaPvInHe2aaYiotj6Pm6QyINmc6JnRcbyTfsVG.', 2), ('vikram.singh@medislot.demo', 'TSMC-D1008', '$2b$12$z397ymznIqb4XECouh3wyeIdpbHMSn56wjXEmINCOXoKrjLtRWgqa', 3), ('imran.ali@medislot.demo', 'TSMC-D1009', '$2b$12$dcwu1URToDuuFLeFEbEst.P/IoNK/UQyhQBd.zaV4sQyoyIyDmOtq', 0), ('pooja.sharma@medislot.demo', 'TSMC-D1010', '$2b$12$oMxYIQ4AvX4jMuy/wJBgNeox9ivMJb76Kay917fn82KFJl5T8DxJK', 1)]
+    profiles = [('devika.menon@medislot.demo', 'Devika', 'Menon', 'General Medicine', 'TSMC-D1011', 10, 'MBBS, MD', 'English, Telugu', 0, '$2b$12$UhUdsd6hj0HJnichttDT0.fpQ4SSUgZ0besriWnHQrcd7mIZyYwEG'), ('rohan.desai@medislot.demo', 'Rohan', 'Desai', 'Cardiology', 'TSMC-D1012', 12, 'MBBS, MD, DM', 'English, Hindi', 1, '$2b$12$ziUxk1kfwe1XS/lx6uivP.j.KOI32tYO2NxsBGUg4M1Pr7JUxprF.'), ('nisha.varma@medislot.demo', 'Nisha', 'Varma', 'Dermatology', 'TSMC-D1013', 8, 'MBBS, MD', 'English, Telugu', 2, '$2b$12$/BtdrwGZxfEwwC3BKf.lGOkrlh0YwaALxy7FL9WBsGoHrB.XP/uHe')]
+    hospital_ids = []
+    for name, address in hospitals:
+        cursor.execute("INSERT INTO hospitals (name,address,city,status) VALUES (%s,%s,'Hyderabad','active') ON DUPLICATE KEY UPDATE hospital_id=LAST_INSERT_ID(hospital_id)", (name,address))
+        hospital_ids.append(int(cursor.lastrowid))
+    for email, licence, password_hash, hospital_index in existing:
+        cursor.execute("UPDATE users u JOIN doctors d ON d.user_id=u.user_id SET u.password_hash=%s,d.hospital_id=%s WHERE u.email=%s AND u.role='doctor' AND d.license_number=%s", (password_hash,hospital_ids[hospital_index],email,licence))
+    for email, first, last, spec, licence, years, quals, langs, hospital_index, password_hash in profiles:
+        cursor.execute("SELECT user_id FROM users WHERE email=%s", (email,))
+        if cursor.fetchone():
+            raise RuntimeError("Demo profile email already exists: " + email)
+        cursor.execute("SELECT user_id FROM doctors WHERE license_number=%s", (licence,))
+        if cursor.fetchone():
+            raise RuntimeError("Demo profile licence already exists: " + licence)
+        name = "Dr. " + first + " " + last
+        cursor.execute("INSERT INTO users (name,first_name,last_name,email,password_hash,role) VALUES (%s,%s,%s,%s,%s,'doctor')", (name,first,last,email,password_hash))
+        user_id = int(cursor.lastrowid)
+        cursor.execute("SELECT specialisation_id FROM specialisations WHERE name=%s", (spec,))
+        specialisation_id = cursor.fetchone()[0]
+        cursor.execute("INSERT INTO doctors (user_id,full_name,license_number,specialisation_id,hospital_id,years_experience,qualifications,languages,timezone) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'Asia/Kolkata')", (user_id,name,licence,specialisation_id,hospital_ids[hospital_index],years,quals,langs))
+        cursor.execute("INSERT INTO consultation_types (doctor_user_id,name,duration_min,fee_amount,capacity,is_active) VALUES (%s,'General Consultation',30,500,1,1)", (user_id,))
+        consultation_id = int(cursor.lastrowid)
+        for day in range(1,6):
+            cursor.execute("INSERT INTO availability_patterns (doctor_user_id,consultation_type_id,day_of_week,start_time,end_time) VALUES (%s,%s,%s,'09:00:00','12:00:00')", (user_id,consultation_id,day))
+    cursor.execute("INSERT INTO medislot_seed_runs (seed_key) VALUES (%s)", (key,))
+    logger.info("Demo hospital/profile extension applied")
+    return True
+
+
 # ---------------------------------------------------------
 # MAIN LAMBDA HANDLER
 # ---------------------------------------------------------
@@ -669,6 +706,8 @@ def _lambda_handler_impl(event, context):
                     raise RuntimeError("Cannot seed demo data into the legacy UUID-based schema")
 
                 applied = _seed_demo_doctors(cursor)
+                extension_applied = _seed_demo_hospitals(cursor)
+                applied = applied or extension_applied
                 conn.commit()
                 return response(
                     200,

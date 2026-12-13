@@ -974,11 +974,23 @@ def _dispatch_one(event: dict):
 def dispatch_notification(event: dict, context=None):
     failures = []
     for record in event.get("Records", []):
+        message_id = record.get("messageId")
         try:
-            _dispatch_one(json.loads(record.get("body") or "{}"))
+            attempt = max(1, int(record.get("attributes", {}).get("ApproximateReceiveCount", 1)))
+        except (ValueError, TypeError):
+            attempt = 1
+        retry_count = attempt - 1
+        LOG.info("NOTIFICATION_ATTEMPT messageId=%s attempt=%d retryCount=%d", message_id, attempt, retry_count)
+        try:
+            result = _dispatch_one(json.loads(record.get("body") or "{}"))
+            recipients = result.get("results", [])
+            LOG.info("NOTIFICATION_PROCESSED messageId=%s attempt=%d retryCount=%d sent=%d duplicates=%d",
+                     message_id, attempt, retry_count,
+                     sum(bool(r.get("sent")) for r in recipients),
+                     sum(bool(r.get("duplicate")) for r in recipients))
         except Exception:
-            LOG.exception("NOTIFICATION_DISPATCH_FAILED messageId=%s", record.get("messageId"))
-            failures.append({"itemIdentifier": record.get("messageId")})
+            LOG.exception("NOTIFICATION_DISPATCH_FAILED messageId=%s attempt=%d retryCount=%d", message_id, attempt, retry_count)
+            failures.append({"itemIdentifier": message_id})
     if not event.get("Records"):
         return _dispatch_one(event)
     return {"batchItemFailures": failures}
