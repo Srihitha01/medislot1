@@ -142,9 +142,9 @@ Resources:
     Type: AWS::EC2::EIPAssociation
     Properties:
       AllocationId: !GetAtt DoctorDashboardEip.AllocationId
-      InstanceId: !Ref DoctorDashboardInstanceV3
+      InstanceId: !Ref DoctorDashboardInstanceV4
  
-  DoctorDashboardInstanceV3:
+  DoctorDashboardInstanceV4:
     Type: AWS::EC2::Instance
     Metadata:
       checkov:
@@ -283,7 +283,8 @@ Resources:
           APP_DIR="/opt/medislot-dashboard"
           exec 9>/run/medislot-dashboard-pull.lock
           flock -n 9 || exit 0
-          KEY=$(aws s3 cp "$MANIFEST" - --region "$AWS_DEFAULT_REGION" 2>/dev/null | tr -d '\\r\\n') || exit 0
+         
+          KEY=$(aws s3 cp "$MANIFEST" - --region "$AWS_DEFAULT_REGION" | tr -d '[:space:]')
           [[ "$KEY" == "$PREFIX/"*"/doctor-dashboard-app.zip" ]] || exit 1
           [[ "$KEY" != *".."* && "$KEY" != *" "* ]] || exit 1
           [[ -n "$KEY" ]] || exit 0
@@ -378,7 +379,7 @@ Outputs:
  
   InstanceId:
     Description: Doctor Dashboard EC2 instance ID.
-    Value: !Ref DoctorDashboardInstanceV3
+    Value: !Ref DoctorDashboardInstanceV4
  
   PublicIp:
     Description: Doctor Dashboard fixed Elastic IP address.
