@@ -617,12 +617,23 @@ def _seed_demo_hospitals(cursor):
     for email, licence, password_hash, hospital_index in existing:
         cursor.execute("UPDATE users u JOIN doctors d ON d.user_id=u.user_id SET u.password_hash=%s,d.hospital_id=%s WHERE u.email=%s AND u.role='doctor' AND d.license_number=%s", (password_hash,hospital_ids[hospital_index],email,licence))
     for email, first, last, spec, licence, years, quals, langs, hospital_index, password_hash in profiles:
-        cursor.execute("SELECT user_id FROM users WHERE email=%s", (email,))
-        if cursor.fetchone():
-            raise RuntimeError("Demo profile email already exists: " + email)
-        cursor.execute("SELECT user_id FROM doctors WHERE license_number=%s", (licence,))
-        if cursor.fetchone():
-            raise RuntimeError("Demo profile licence already exists: " + licence)
+        cursor.execute("SELECT u.user_id, u.role, d.user_id FROM users u LEFT JOIN doctors d ON d.user_id=u.user_id WHERE u.email=%s", (email,))
+        account = cursor.fetchone()
+        if account:
+            if account[1] == "doctor" and account[2] is not None:
+                logger.info("Demo email already has a doctor profile; preserving existing account: %s", email)
+                continue
+            raise RuntimeError("Demo email belongs to an incompatible account: " + email)
+        preferred = int(licence.rsplit("D", 1)[1])
+        for number in list(range(preferred, 10000)) + list(range(1000, preferred)):
+            candidate = f"TSMC-D{number:04d}"
+            cursor.execute("SELECT user_id FROM doctors WHERE license_number=%s", (candidate,))
+            if not cursor.fetchone():
+                licence = candidate
+                break
+        else:
+            raise RuntimeError("No available four-digit demo doctor licence")
+        logger.info("Allocated demo doctor licence %s for %s", licence, email)
         name = "Dr. " + first + " " + last
         cursor.execute("INSERT INTO users (name,first_name,last_name,email,password_hash,role) VALUES (%s,%s,%s,%s,%s,'doctor')", (name,first,last,email,password_hash))
         user_id = int(cursor.lastrowid)
