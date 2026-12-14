@@ -372,11 +372,25 @@ jobs:
           sync_master_password() {
             local name="/medislot/${ENVIRONMENT}/db/password"
             local metadata current type version
-            # RDS MySQL master password constraints; never print the value.
-            if [[ ! "$MEDISLOT_DB_PWD" =~ ^[[:graph:]]{8,12}$ || "$MEDISLOT_DB_PWD" == *[\/\@\"]* ]]; then
-              echo "::error::MEDISLOT_DB_PWD must contain 8-12 printable non-space characters, excluding slash, at-sign and double quote."
+            # Validate the GitHub secret without printing its value.
+            local LC_ALL=C
+            if [[ -z "${MEDISLOT_DB_PWD:-}" ]]; then
+              echo "::error::MEDISLOT_DB_PWD is missing or empty."
               return 1
             fi
+            if (( ${#MEDISLOT_DB_PWD} < 8 || ${#MEDISLOT_DB_PWD} > 12 )); then
+              echo "::error::MEDISLOT_DB_PWD must be 8-12 characters long."
+              return 1
+            fi
+            if [[ "$MEDISLOT_DB_PWD" == *"@"* || "$MEDISLOT_DB_PWD" == *"/"* || "$MEDISLOT_DB_PWD" == *'"'* ]]; then
+              echo "::error::MEDISLOT_DB_PWD contains an RDS-prohibited character (@, / or double quote)."
+              return 1
+            fi
+            if [[ "$MEDISLOT_DB_PWD" =~ [^[:graph:]] ]]; then
+              echo "::error::MEDISLOT_DB_PWD contains whitespace or non-printable ASCII characters."
+              return 1
+            fi
+            echo "Database password validation successful."
             if metadata=$(aws ssm get-parameter --name "$name" --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION" 2>&1); then
               read -r type version <<< "$metadata"
               if [[ "$type" != SecureString ]]; then
