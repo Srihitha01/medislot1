@@ -1577,7 +1577,7 @@ jobs:
               echo "::error::Existing dashboard stack has no ArtifactKey."
               exit 1
             fi
-            if aws cloudformation describe-stack-resource --stack-name "$DASHBOARD_STACK" --logical-resource-id DoctorDashboardInstanceV3 --region "$AWS_REGION" >/dev/null 2>&1; then
+            if aws cloudformation describe-stack-resource --stack-name "$DASHBOARD_STACK" --logical-resource-id DoctorDashboardInstanceV4 --region "$AWS_REGION" >/dev/null 2>&1; then
               BOOTSTRAP_KEY="$PREVIOUS_KEY"
             fi
           fi
