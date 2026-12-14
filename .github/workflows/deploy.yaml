@@ -15,7 +15,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: medislot-${{ github.ref }}
+  group: medislot-dev-deployment
   cancel-in-progress: false
 
 env:
@@ -326,6 +326,8 @@ jobs:
       - name: Initialize and verify SSM SecureString parameters
         id: ssm
         shell: bash
+        env:
+          MEDISLOT_DB_PWD: ${{ secrets.MEDISLOT_DB_PWD }}
         run: |
           set -euo pipefail
 
@@ -367,7 +369,43 @@ jobs:
             echo "Verified $parameter_name (version $version)."
           }
 
-          get_version "/medislot/${ENVIRONMENT}/db/password" "db_password_version"
+          sync_master_password() {
+            local name="/medislot/${ENVIRONMENT}/db/password"
+            local metadata current type version
+            # RDS MySQL master password constraints; never print the value.
+            if [[ ! "$MEDISLOT_DB_PWD" =~ ^[[:graph:]]{8,41}$ || "$MEDISLOT_DB_PWD" == *[\/\@\"]* ]]; then
+              echo "::error::MEDISLOT_DB_PWD must contain 8-41 printable non-space characters, excluding slash, at-sign and double quote."
+              return 1
+            fi
+            if metadata=$(aws ssm get-parameter --name "$name" --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION" 2>&1); then
+              read -r type version <<< "$metadata"
+              if [[ "$type" != SecureString ]]; then
+                echo "::error::Master password parameter is not SecureString."
+                return 1
+              fi
+              current=$(aws ssm get-parameter --name "$name" --with-decryption --query Parameter.Value --output text --region "$AWS_REGION")
+              echo "::add-mask::$current"
+              if [[ "$current" != "$MEDISLOT_DB_PWD" ]]; then
+                aws ssm put-parameter --name "$name" --type SecureString --overwrite --value "$MEDISLOT_DB_PWD" --region "$AWS_REGION" >/dev/null
+                echo "Updated master password parameter; data stack will apply its version to RDS."
+              else
+                echo "Master password parameter already matches GitHub secret."
+              fi
+              unset current
+            elif [[ "$metadata" == *ParameterNotFound* ]]; then
+              aws ssm put-parameter --name "$name" --type SecureString --tier Standard --no-overwrite --value "$MEDISLOT_DB_PWD" --region "$AWS_REGION" >/dev/null
+              echo "Created master password parameter from GitHub secret."
+            else
+              echo "::error::Unable to inspect master password parameter."
+              return 1
+            fi
+            metadata=$(aws ssm get-parameter --name "$name" --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION")
+            read -r type version <<< "$metadata"
+            [[ "$type" == SecureString && "$version" =~ ^[1-9][0-9]*$ ]] || return 1
+            echo "db_password_version=$version" >> "$GITHUB_OUTPUT"
+          }
+
+          sync_master_password
           get_version "/medislot/${ENVIRONMENT}/db/app-password" "app_password_version"
           get_version "/medislot/${ENVIRONMENT}/auth/jwt-secret" "jwt_secret_version"
 
