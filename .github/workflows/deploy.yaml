@@ -373,8 +373,8 @@ jobs:
             local name="/medislot/${ENVIRONMENT}/db/password"
             local metadata current type version
             # RDS MySQL master password constraints; never print the value.
-            if [[ ! "$MEDISLOT_DB_PWD" =~ ^[[:graph:]]{8,41}$ || "$MEDISLOT_DB_PWD" == *[\/\@\"]* ]]; then
-              echo "::error::MEDISLOT_DB_PWD must contain 8-41 printable non-space characters, excluding slash, at-sign and double quote."
+            if [[ ! "$MEDISLOT_DB_PWD" =~ ^[[:graph:]]{8,12}$ || "$MEDISLOT_DB_PWD" == *[\/\@\"]* ]]; then
+              echo "::error::MEDISLOT_DB_PWD must contain 8-12 printable non-space characters, excluding slash, at-sign and double quote."
               return 1
             fi
             if metadata=$(aws ssm get-parameter --name "$name" --query 'Parameter.[Type,Version]' --output text --region "$AWS_REGION" 2>&1); then
