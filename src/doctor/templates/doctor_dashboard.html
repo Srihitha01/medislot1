@@ -2047,6 +2047,13 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
 @keyframes blackoutReveal { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
 @keyframes blackoutSpin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { #blackoutConfirmation,#blackoutConfirmation .blackout-action,#blackoutConfirmation .blackout-action::after { animation:none !important; transition:none !important; } }
+
+/* Keep booked status text readable on the dark green badge. */
+html body .status.status-booked {
+    background: #25483f !important;
+    color: #ffffff !important;
+    opacity: 1 !important;
+}
 </style>
 </head>
 
