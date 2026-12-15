@@ -2751,6 +2751,18 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
         return `<span class="status ${className}">${escapeHTML(safeStatus === "blackout" ? "unavailable (blackout)" : safeStatus.replaceAll("_", " "))}</span>`;
     }
 
+    // Display booking occupancy separately from the internal slot lifecycle.
+    function slotDisplayStatus(slot) {
+        const status = String(slot.status || "UNKNOWN").toUpperCase();
+        const booked = Number(slot.bookedCount || 0);
+        const capacity = Number(slot.capacity || 0);
+        if (booked > 0 && (slot.scheduleRetired === true ||
+            status === "FULL" || (status === "OPEN" && capacity > 0 && booked >= capacity))) {
+            return "BOOKED";
+        }
+        return status;
+    }
+
     function consultationDisplayName(name) {
         return String(name || "Consultation")
             .replace(/[_-]+/g, " ")
@@ -3021,7 +3033,7 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
 
         $("availableSlots").textContent = scheduleItems.filter(item => {
             const status = String(item.status || "").toUpperCase();
-            return status === "OPEN";
+            return status === "OPEN" && Number(item.bookedCount || 0) < Number(item.capacity || 0);
         }).length;
     }
 
@@ -3042,7 +3054,7 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
                     <article class="ms-slot-card">
                         <div class="ms-slot-card-top">
                             <span class="ms-slot-time">${escapeHTML(formatTime(slot.startUtc))}</span>
-                            ${statusBadge(slot.status)}
+                            ${statusBadge(slotDisplayStatus(slot))}
                         </div>
                         <div class="ms-slot-consultation">${consultationPill(name)}</div>
                         <div class="ms-slot-duration"><span class="ms-mini-icon">◷</span>${escapeHTML(slot.durationMinutes ?? "—")} minute consultation</div>
@@ -3070,7 +3082,7 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
                 <td>${escapeHTML(slot.durationMinutes ?? "—")} min</td>
                 <td>${escapeHTML(booked)} / ${escapeHTML(capacity)}</td>`;
             const consultationCell = `<td>${consultationPill(consultationNameById(slot.consultationTypeId))}</td>`;
-            const statusCell = `<td>${statusBadge(slot.status)}</td>`;
+            const statusCell = `<td>${statusBadge(slotDisplayStatus(slot))}</td>`;
             return table.id === "overviewScheduleTable"
                 ? `<tr>${common}${statusCell}</tr>`
                 : `<tr>${common}${consultationCell}${statusCell}</tr>`;
@@ -3093,7 +3105,7 @@ html body #blackoutConfirmation .blackout-action:active:not(:disabled) { transfo
                 <td>${escapeHTML(slot.durationMinutes ?? "—")} min</td>
                 <td>${escapeHTML(slot.bookedCount ?? 0)}</td>
                 <td>${escapeHTML(slot.capacity ?? 0)}</td>
-                <td>${statusBadge(slot.status)}</td>
+                <td>${statusBadge(slotDisplayStatus(slot))}</td>
                 <td>${slotCancelButton(slot)}</td>
             </tr>`
         ).join("");
