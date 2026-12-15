@@ -230,20 +230,6 @@ CREATE TABLE IF NOT EXISTS patient_notifications (
     CONSTRAINT fk_patient_notifications_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(appointment_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- One email subscription record per patient; SNS email subscriptions require recipient confirmation.
-CREATE TABLE IF NOT EXISTS patient_sns_subscriptions (
-    patient_user_id BIGINT UNSIGNED NOT NULL,
-    email VARCHAR(254) NOT NULL,
-    subscription_arn VARCHAR(512) NULL,
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    PRIMARY KEY (patient_user_id),
-    UNIQUE KEY uq_patient_sns_email (email),
-    CONSTRAINT fk_patient_sns_subscription_user FOREIGN KEY (patient_user_id) REFERENCES patients(user_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-
-
 CREATE TABLE IF NOT EXISTS reschedule_fee_adjustments (
     reschedule_id VARCHAR(64) NOT NULL PRIMARY KEY,
     appointment_id BIGINT UNSIGNED NOT NULL,
