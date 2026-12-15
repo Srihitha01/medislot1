@@ -279,6 +279,7 @@ Resources:
                     kms:ViaService: !Sub ssm.${AWS::Region}.${AWS::URLSuffix}
               - Effect: Allow
                 Action:
+                  - dynamodb:GetItem
                   - dynamodb:Query
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
