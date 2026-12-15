@@ -1019,6 +1019,8 @@ jobs:
 
           aws lambda invoke \
             --function-name "$FUNCTION_NAME" \
+            --cli-connect-timeout 60 \
+            --cli-read-timeout 910 \
             --invocation-type RequestResponse \
             --cli-binary-format raw-in-base64-out \
             --payload '{}' \
