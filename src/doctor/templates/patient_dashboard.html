@@ -119,7 +119,7 @@ html body .message.success{color:#0f5b3f!important;background:#dcf7ea!important;
 html body .message.error{color:#8f1d1d!important;background:#fde4e4!important;border-color:#f3b9b9!important}
 html body :focus-visible{outline:3px solid #5a3fd6;outline-offset:2px}
 </style>
-<style>.waitlist-heading{margin:20px 0 6px;font-size:13px;color:var(--muted)}.appointment-row select{width:auto;max-width:100%;margin:6px 8px 0 0}.appointment-row .refund-line .primary-btn{margin-top:6px}</style>
+<style>.waitlist-heading{grid-column:1/-1;margin:20px 0 6px;font-size:13px;color:var(--muted)}.appointment-row select{width:auto;max-width:100%;margin:6px 8px 0 0}.appointment-row .refund-line .primary-btn{margin-top:6px}</style>
 <style>
 /* Keep the patient welcome banner readable over its violet background. */
 html body .welcome #welcomeTitle {
@@ -130,6 +130,14 @@ html body .welcome > div > p {
   color: #ffffff !important;
   opacity: 1 !important;
 }
+</style>
+<style>
+/* Distinguish appointments already owned by the signed-in patient. */
+html body .doctor-slot-card.is-booked {background:#f0fdf4;border-color:#86cba5;}
+html body .doctor-slot-card.is-booked .doctor-slot-toggle,
+html body .doctor-slot-card.is-booked .doctor-slot-extra {background:#f0fdf4;color:#166534;}
+html body .doctor-slot-card.is-booked .slot-seats {color:#15803d;}
+html body .book-slot-btn.booked-status:disabled {background:#15803d;color:#fff;opacity:1;cursor:not-allowed;}
 </style>
 </head>
 <body>
@@ -277,6 +285,22 @@ document.querySelector('#backHome').onclick=()=>{document.querySelector('#doctor
 
 let activeDoctor=null, activeDoctorData=null, allDoctorSlots=[], fullDoctorSlots=[], calendarMonthDate=new Date();
 const INDIA_TZ='Asia/Kolkata';
+let bookedSlotIds=new Set(), bookingStatusReady=false, slotLoadRevision=0;
+async function fetchBookedSlotIds(){
+ const data=await api('/patients/me/appointments');
+ if(!Array.isArray(data.items))throw Error('Appointment status could not be verified.');
+ const ids=new Set();
+ for(const a of data.items){
+  if(!['booked','confirmed'].includes(String(a.status).toLowerCase()))continue;
+  const id=a.slotId||a.slot_id;
+  if(!id)throw Error('An active appointment is missing its slot ID.');
+  ids.add(String(id));
+ }
+ return ids;
+}
+function alreadyBooked(item){return bookedSlotIds.has(String(item.slotId));}
+function bookedButton(){const b=node('button','✓ Already booked','book-slot-btn booked-status');b.type='button';b.disabled=true;return b;}
+
 function indiaDateKey(value){const p=new Intl.DateTimeFormat('en-CA',{timeZone:INDIA_TZ,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value));const o={};p.forEach(x=>o[x.type]=x.value);return `${o.year}-${o.month}-${o.day}`;}
 function dateKeyAdd(key,days){const [y,m,d]=key.split('-').map(Number);const dt=new Date(Date.UTC(y,m-1,d+days,12));return dt.toISOString().slice(0,10);}
 function renderCalendar(){
@@ -298,7 +322,7 @@ function getFilterRange(){
  return ['', ''];
 }
 function renderFilteredSlots(){
- const out=document.querySelector('#slots');out.replaceChildren();const mode=document.querySelector('#slotDateFilter').value,[from,to]=getFilterRange();
+ const out=document.querySelector('#slots');out.replaceChildren();if(!bookingStatusReady||!activeDoctorData){out.append(node('p','Appointment status is not available yet. Reopen the doctor profile to refresh.','empty'));return}const mode=document.querySelector('#slotDateFilter').value,[from,to]=getFilterRange();
  if((mode==='day'&&!from)||(mode==='custom'&&(!from||!to||to<from))){out.append(node('p','Please choose a valid date or date range.','empty'));return}
  const visible=allDoctorSlots.filter(item=>{const k=indiaDateKey(item.startUtc);return Number(item.freeSeats)>0&&(!from||(k>=from&&k<=to))});
  document.querySelector('#slotFilterSummary').textContent=`${visible.length} available slot(s)${from?` from ${from} to ${to}`:' in the next 30 days'}.`;
@@ -306,30 +330,44 @@ function renderFilteredSlots(){
  const consultationById=new Map((activeDoctorData.consultationTypes||[]).map(t=>[String(t.consultationTypeId),t]));
  const fmt=(v,o)=>new Intl.DateTimeFormat('en-IN',{timeZone:INDIA_TZ,...o}).format(new Date(v));
  for(const item of visible){
-  const row=node('article','','doctor-slot-card'),toggle=node('div','','doctor-slot-toggle'),left=node('span',`${fmt(item.startUtc,{day:'2-digit',month:'short',year:'numeric'})} · ${fmt(item.startUtc,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}–${fmt(item.endUtc,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}`),seats=node('span',`${item.freeSeats} seat${item.freeSeats===1?'':'s'} available`,'slot-seats');
+  const row=node('article','',alreadyBooked(item)?'doctor-slot-card is-booked':'doctor-slot-card'),toggle=node('div','','doctor-slot-toggle'),left=node('span',`${fmt(item.startUtc,{day:'2-digit',month:'short',year:'numeric'})} · ${fmt(item.startUtc,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}–${fmt(item.endUtc,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}`),seats=node('span',alreadyBooked(item)?'Already booked':`${item.freeSeats} seat${item.freeSeats===1?'':'s'} available`,'slot-seats');
   toggle.append(left,seats);const extra=node('div','','doctor-slot-extra'),consult=consultationById.get(String(item.consultationTypeId));
   extra.append(node('div',`Consultation: ${consult?.name||'Details unavailable'} · Fee: ${consult&&consult.fee!=null?'₹'+consult.fee:'Not provided'} · Duration: ${item.durationMinutes||consult?.durationMinutes||'—'} minutes`));
   const book=node('button','Book this appointment','book-slot-btn');book.type='button';book.onclick=()=>{const params=new URLSearchParams({slotId:item.slotId,doctorId:activeDoctor,doctorName:activeDoctorData.name||'Doctor',specialisation:activeDoctorData.specialisation||'',hospital:activeDoctorData.hospital||'',city:activeDoctorData.city||'',consultationType:consult?.name||'',consultationTypeId:item.consultationTypeId||'',fee:consult?.fee??'',duration:item.durationMinutes||consult?.durationMinutes||'',startUtc:item.startUtc,endUtc:item.endUtc});window.location.href='/patient/book-appointment?'+params.toString()};
-  extra.append(book);row.append(toggle,extra);out.append(row)
+  extra.append(alreadyBooked(item)?bookedButton():book);row.append(toggle,extra);out.append(row)
  }
  renderWaitlistSlots(out,from,to,consultationById,fmt);
 }
 async function doctor(id){
- activeDoctor=String(id);activeDoctorData=null;allDoctorSlots=[];fullDoctorSlots=[];selectedSlotDate='';calendarMonthDate=new Date();
+ const revision=++slotLoadRevision;bookingStatusReady=false;activeDoctor=String(id);activeDoctorData=null;allDoctorSlots=[];fullDoctorSlots=[];selectedSlotDate='';calendarMonthDate=new Date();
  const view=document.querySelector('#doctorView'),slots=document.querySelector('#slots'),consultations=document.querySelector('#doctorConsultations');view.hidden=false;slots.replaceChildren(node('p','Loading available appointments…','empty'));view.scrollIntoView({behavior:'smooth',block:'start'});consultations.replaceChildren();
  const photo=document.querySelector('#doctorPhoto'),fallback=document.querySelector('#doctorPhotoFallback');photo.hidden=true;photo.removeAttribute('src');fallback.hidden=false;
  try{
-  const d=(await api('/doctors/'+id)).doctor;activeDoctorData=d;document.querySelector('#doctorName').textContent=d.name||'Doctor';document.querySelector('#doctorSpecialisation').textContent=[d.specialisation,d.qualifications,d.yearsExperience!=null?`${d.yearsExperience} years experience`:null].filter(Boolean).join(' · ')||'Specialisation not provided';document.querySelector('#doctorHospital').textContent=[d.hospital,d.city].filter(Boolean).join(' · ');
+  const d=(await api('/doctors/'+id)).doctor;if(revision!==slotLoadRevision)return;activeDoctorData=d;document.querySelector('#doctorName').textContent=d.name||'Doctor';document.querySelector('#doctorSpecialisation').textContent=[d.specialisation,d.qualifications,d.yearsExperience!=null?`${d.yearsExperience} years experience`:null].filter(Boolean).join(' · ')||'Specialisation not provided';document.querySelector('#doctorHospital').textContent=[d.hospital,d.city].filter(Boolean).join(' · ');
   if(d.photoUrl){photo.onload=()=>{photo.hidden=false;fallback.hidden=true};photo.onerror=()=>{photo.hidden=true;fallback.hidden=false};photo.src=d.photoUrl}
   for(const t of(d.consultationTypes||[]))consultations.append(node('div',`${t.name} · ${t.durationMinutes} min · ₹${t.fee}`,'consultation-chip'));
-  const start=new Date(),end=new Date(start.getTime()+30*86400000),params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString(),includeFull:'true'}),data=await api('/doctors/'+id+'/slots?'+params);
+  const start=new Date(),end=new Date(start.getTime()+30*86400000),params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString(),includeFull:'true'}),[data,owned]=await Promise.all([api('/doctors/'+id+'/slots?'+params),fetchBookedSlotIds()]);if(revision!==slotLoadRevision)return;bookedSlotIds=owned;bookingStatusReady=true;
   allDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)>0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));fullDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)<=0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));
   const today=indiaDateKey(new Date());document.querySelector('#singleSlotDate').min=today;document.querySelector('#rangeStart').min=today;document.querySelector('#rangeEnd').min=today;document.querySelector('#singleSlotDate').value=today;document.querySelector('#rangeStart').value=today;document.querySelector('#rangeEnd').value=dateKeyAdd(today,2);
   document.querySelector('#slotDateFilter').value='all';document.querySelector('#singleDateWrap').hidden=true;document.querySelector('#customRangeWrap').hidden=true;
   renderCalendar();renderFilteredSlots();
- }catch(e){slots.replaceChildren(node('p',e.message,'empty'))}
+ }catch(e){if(revision===slotLoadRevision){bookingStatusReady=false;slots.replaceChildren(node('p',e.message,'empty'))}}
 }
-async function refreshDoctorSlots(){if(!activeDoctor)return;try{const start=new Date(),end=new Date(start.getTime()+30*86400000),params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString(),includeFull:'true'}),data=await api('/doctors/'+activeDoctor+'/slots?'+params);allDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)>0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));fullDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)<=0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));renderCalendar();renderFilteredSlots()}catch(e){}}
+async function refreshDoctorSlots(){
+ if(!activeDoctor||!activeDoctorData)return;
+ const id=activeDoctor,revision=++slotLoadRevision;
+ bookingStatusReady=false;
+ const out=document.querySelector('#slots');out.replaceChildren(node('p','Refreshing appointment status…','empty'));
+ try{
+  const start=new Date(),end=new Date(start.getTime()+30*86400000),params=new URLSearchParams({startFrom:start.toISOString(),startTo:end.toISOString(),includeFull:'true'});
+  const [data,owned]=await Promise.all([api('/doctors/'+id+'/slots?'+params),fetchBookedSlotIds()]);
+  if(revision!==slotLoadRevision)return;
+  bookedSlotIds=owned;bookingStatusReady=true;
+  allDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)>0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));
+  fullDoctorSlots=(data.items||[]).filter(x=>Number(x.freeSeats)<=0).sort((a,b)=>new Date(a.startUtc)-new Date(b.startUtc));
+  renderCalendar();renderFilteredSlots();
+ }catch(e){if(revision===slotLoadRevision){bookingStatusReady=false;out.replaceChildren(node('p','Could not verify appointments: '+e.message,'empty'))}}
+}
 document.querySelector('#slotDateFilter').onchange=()=>{const mode=document.querySelector('#slotDateFilter').value;document.querySelector('#singleDateWrap').hidden=mode!=='day';document.querySelector('#customRangeWrap').hidden=mode!=='custom';if(mode==='day'&&!document.querySelector('#singleSlotDate').value)document.querySelector('#singleSlotDate').value=indiaDateKey(new Date());renderFilteredSlots()};
 document.querySelector('#applySlotFilter').onclick=renderFilteredSlots;
 document.querySelector('#singleSlotDate').onchange=()=>{selectedSlotDate=document.querySelector('#singleSlotDate').value;calendarMonthDate=new Date(selectedSlotDate+'T12:00:00');renderCalendar()};
@@ -348,12 +386,12 @@ function renderWaitlistSlots(out,from,to,consultationById,fmt){
  if(!full.length)return;
  out.append(node('h4','Fully booked slots — join the waitlist','waitlist-heading'));
  for(const item of full){
-  const row=node('article','','doctor-slot-card'),toggle=node('div','','doctor-slot-toggle');
-  toggle.append(node('span',slotLabel(item.startUtc,item.endUtc)),node('span',item.heldSeats?'Seat on hold':'Fully booked','slot-seats'));
+  const row=node('article','',alreadyBooked(item)?'doctor-slot-card is-booked':'doctor-slot-card'),toggle=node('div','','doctor-slot-toggle');
+  toggle.append(node('span',slotLabel(item.startUtc,item.endUtc)),node('span',alreadyBooked(item)?'Already booked':(item.heldSeats?'Seat on hold':'Fully booked'),'slot-seats'));
   const extra=node('div','','doctor-slot-extra'),consult=consultationById.get(String(item.consultationTypeId));
   extra.append(node('div',`Consultation: ${consult?.name||'Details unavailable'} · Duration: ${item.durationMinutes||consult?.durationMinutes||'—'} minutes`));
   const b=node('button','Join waitlist','book-slot-btn');b.type='button';b.onclick=()=>joinWaitlist(item.slotId,b);
-  extra.append(b);row.append(toggle,extra);out.append(row);
+  extra.append(alreadyBooked(item)?bookedButton():b);row.append(toggle,extra);out.append(row);
  }
 }
 async function joinWaitlist(slotId,btn){
@@ -392,7 +430,7 @@ async function loadWaitlists(){
     const line=node('div','','refund-line'),accept=node('button','Accept offer','primary-btn');accept.type='button';
     const exp=Number(w.offerExpiresAt||0)*1000;
     offerTicks.push(()=>{const s=Math.max(0,Math.floor((exp-Date.now())/1000));line.textContent=s>0?`Accept within ${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s, or the seat goes to the next patient.`:'This offer has expired.';if(s===0)accept.disabled=true});
-    accept.onclick=async()=>{accept.disabled=true;try{await api('/waitlist-offers/'+encodeURIComponent(w.offerId)+'/accept',{method:'POST',body:'{}'});notice('Offer accepted. Your appointment is confirmed.');await loadWaitlists();await loadNotifications()}catch(e){notice(e.message,true);accept.disabled=false}};
+    accept.onclick=async()=>{accept.disabled=true;try{await api('/waitlist-offers/'+encodeURIComponent(w.offerId)+'/accept',{method:'POST',body:'{}'});notice('Offer accepted. Your appointment is confirmed.');await loadWaitlists();await loadNotifications();await refreshDoctorSlots()}catch(e){notice(e.message,true);accept.disabled=false}};
     row.append(line,accept,leave);
    }else row.append(leave);
    out.append(row);
