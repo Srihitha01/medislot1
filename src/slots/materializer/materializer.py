@@ -269,10 +269,15 @@ def _put_slot(table, item):
             UpdateExpression=(
                 "SET #st=:target, #cap=:capacity, #upd=:now, "
                 "#exp=:expiry, #ld=:localDate, #tz=:timezone, "
-                "#off=:offset, #lst=:localTime"
+                "#off=:offset, #lst=:localTime, #end=:end, #dur=:duration, "
+                "#ver=if_not_exists(#ver,:zero)+:one REMOVE scheduleRetired"
             ),
             ConditionExpression=(
-                "#bc=:zero AND #src=:source AND #st <> :target "
+                "#bc=:zero AND #src=:source "
+                "AND (attribute_not_exists(pendingReservations) OR pendingReservations=:zero) "
+                "AND attribute_not_exists(heldOfferId) AND startUtc > :current "
+                "AND (#st <> :target OR #cap <> :capacity OR #end <> :end OR #dur <> :duration "
+                "OR attribute_not_exists(#end) OR attribute_not_exists(#dur)) "
                 "AND #st IN (:open, :cancelled, :blackout)"
             ),
             ExpressionAttributeNames={
@@ -280,12 +285,15 @@ def _put_slot(table, item):
                 "#upd": "updatedAt", "#exp": "expiresAt", "#ld": "localDate",
                 "#tz": "timezone", "#off": "utcOffset",
                 "#lst": "localStartTime", "#bc": "bookedCount",
+                "#end": "endUtc", "#dur": "durationMinutes", "#ver": "version",
             },
             ExpressionAttributeValues={
                 ":target": item["status"], ":capacity": item["capacity"],
                 ":now": int(time.time()), ":expiry": item["expiresAt"],
                 ":localDate": item["localDate"], ":timezone": item["timezone"],
                 ":offset": item["utcOffset"], ":localTime": item["localStartTime"],
+                ":end": item["endUtc"], ":duration": item["durationMinutes"],
+                ":one": 1, ":current": utc_iso(datetime.now(timezone.utc)),
                 ":zero": 0, ":source": "MATERIALIZED",
                 ":open": "OPEN", ":cancelled": "CANCELLED", ":blackout": "BLACKOUT",
             },
@@ -314,29 +322,37 @@ def _reconcile_window(table, doctor_id, date_from, date_to, expected_ids):
             continue
         if not date_from <= local_day <= date_to:
             continue
-        if slot.get("source") != "MATERIALIZED" or slot.get("slotId") in expected_ids:
+        if slot.get("source") != "MATERIALIZED":
+            continue
+        expected = expected_ids.get(slot["slotId"])
+        if expected and slot.get("endUtc") == expected["endUtc"] and int(slot.get("durationMinutes", 0)) == int(expected["durationMinutes"]):
+            continue
+        # A same-start unbooked interval can be updated in place below.
+        if expected and not int(slot.get("bookedCount", 0)):
             continue
         if slot.get("startUtc", "") < now_iso:
             continue
         if int(slot.get("bookedCount", 0)) > 0:
             preserved_booked += 1
-            continue
         if slot.get("status") not in ("OPEN", "BLACKOUT"):
             continue
 
         try:
             table.update_item(
                 Key={"slotId": slot["slotId"]},
-                UpdateExpression="SET #st=:cancelled, #upd=:now",
+                UpdateExpression="SET #st=:cancelled, #upd=:now, #ver=if_not_exists(#ver,:zero)+:one, scheduleRetired=:retired",
                 ConditionExpression=(
-                    "#bc=:zero AND #st IN (:open, :blackout) AND #src=:source"
+                    "#st IN (:open, :blackout) AND #src=:source "
+                    "AND (attribute_not_exists(pendingReservations) OR pendingReservations=:zero) "
+                    "AND attribute_not_exists(heldOfferId) AND startUtc > :current"
                 ),
                 ExpressionAttributeNames={
                     "#st": "status", "#src": "source",
-                    "#upd": "updatedAt", "#bc": "bookedCount",
+                    "#upd": "updatedAt", "#ver": "version",
                 },
                 ExpressionAttributeValues={
-                    ":cancelled": "CANCELLED", ":now": now_epoch,
+                    ":cancelled": "CANCELLED", ":now": now_epoch, ":retired": True,
+                    ":one": 1, ":current": now_iso,
                     ":zero": 0, ":open": "OPEN", ":blackout": "BLACKOUT",
                     ":source": "MATERIALIZED",
                 },
@@ -383,7 +399,7 @@ def _lambda_handler_impl(event, context):
         validate_doctor_day(schedules, day)
         day += timedelta(days=1)
 
-    expected_by_doctor = {did: set() for did in doctor_ids}
+    expected_by_doctor = {did: {} for did in doctor_ids}
     generated = []
     day = date_from
     while day <= date_to:
@@ -392,17 +408,8 @@ def _lambda_handler_impl(event, context):
                 continue
             for slot in _schedule_slots_for_day(schedule, day):
                 generated.append(slot)
-                expected_by_doctor[slot["doctorId"]].add(slot["slotId"])
+                expected_by_doctor[slot["doctorId"]][slot["slotId"]] = slot
         day += timedelta(days=1)
-
-    created = 0
-    reopened = 0
-    for item in generated:
-        result = _put_slot(table, item)
-        if result == "created":
-            created += 1
-        elif result == "reopened":
-            reopened += 1
 
     cancelled = 0
     preserved_booked = 0
@@ -413,12 +420,51 @@ def _lambda_handler_impl(event, context):
         cancelled += removed
         preserved_booked += preserved
 
+    # Refresh known slots from the base table: the doctor/time GSI is eventual.
+    existing = {}
+    for did in doctor_ids:
+        existing[did] = {}
+        for row in _query_slots_for_doctor(table, did, date_from, date_to):
+            current = table.get_item(Key={"slotId": row["slotId"]}, ConsistentRead=True).get("Item")
+            if current:
+                existing[did][current["slotId"]] = current
+
+    created = reopened = deferred = 0
+    now_iso = utc_iso(datetime.now(timezone.utc))
+    for item in sorted(generated, key=lambda row: (row["doctorId"], row["startUtc"])):
+        if item["startUtc"] <= now_iso:
+            continue
+        known = existing[item["doctorId"]]
+        # Do not open a new interval over a preserved booking, hold, manual
+        # slot or other still-open interval. Retry on the next materialization.
+        if item["status"] == "OPEN" and any(
+            other["slotId"] != item["slotId"]
+            and (other.get("status") in ("OPEN", "CANCELLING")
+                 or int(other.get("bookedCount", 0)) > 0
+                 or int(other.get("pendingReservations", 0)) > 0
+                 or bool(other.get("heldOfferId")))
+            and item["startUtc"] < other.get("endUtc", "")
+            and other.get("startUtc", "") < item["endUtc"]
+            for other in known.values()
+        ):
+            deferred += 1
+            continue
+        outcome = _put_slot(table, item)
+        if outcome == "created":
+            created += 1
+        elif outcome == "reopened":
+            reopened += 1
+        current = table.get_item(Key={"slotId": item["slotId"]}, ConsistentRead=True).get("Item")
+        if current:
+            known[item["slotId"]] = current
+
     result = {
         "status": "ok",
         "doctorId": str(doctor_id) if doctor_id else None,
         "created": created,
         "reopened": reopened,
         "examined": len(generated),
+        "deferredOverlaps": deferred,
         "cancelled": cancelled,
         "preservedBooked": preserved_booked,
         "windowStart": date_from.isoformat(),

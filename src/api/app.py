@@ -2213,6 +2213,7 @@ def _doctor_day_schedule(user_id, event):
     items = [
         item for item in items
         if item.get("localDate") == local_day.isoformat()
+        and (item.get("status") != "CANCELLED" or int(item.get("bookedCount", 0)) > 0)
     ]
 
     items.sort(
@@ -3862,6 +3863,8 @@ def _cancel_patient_appointment(appointment_id, patient_id):
         })
         if released:
             _publish_medislot_event("SlotSeatFreed", {"slotId": slot_id, "appointmentId": int(appointment_id), "patientId": int(patient_id), "availableSeatsIncremented": 1})
+        if released:
+            _materializer_trigger(row["doctor_user_id"])
         _put_cancellation_tier_metric(tier)
         return _response(200, {
             "message": "Appointment cancelled and refund recorded",
@@ -4541,6 +4544,9 @@ def _public_doctor_slots(doctor_id, event):
     slots_table = _table("SLOTS_TABLE")
     visible = []
     for item in payload["items"]:
+        item = slots_table.get_item(Key={"slotId": item["slotId"]}, ConsistentRead=True).get("Item")
+        if not item or item.get("status") != "OPEN":
+            continue
         if item.get("startUtc", "") <= now:
             continue
         booked = int(item.get("bookedCount", 0))
